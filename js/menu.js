@@ -90,7 +90,7 @@ function obtenerUsuarioSesion() {
             }
         }
 
-        const guardado = localStorage.getItem("usuarioActual");
+        const guardado = sessionStorage.getItem("glow_token") && sessionStorage.getItem("usuarioActual");
 
         if (!guardado) return null;
 
@@ -121,14 +121,7 @@ function actualizarMenuNavegacion() {
     if (cerrar) cerrar.style.display = tieneSesion ? "" : "none";
 }
 
-// CERRAR SESIÓN
-function cerrarSesion() {
-    localStorage.removeItem("usuarioActual");
-
-    alert("Has cerrado sesión correctamente.");
-
-    window.location.href = "../auth/loginCliente.html";
-}
+// El cierre de sesión se define en clientes.js y revoca el token en el servidor.
 
 // INICIALIZAR
 document.addEventListener("DOMContentLoaded", function () {

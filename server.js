@@ -5,27 +5,62 @@ const express = require('express');
 const cors = require('cors');
 const pool = require('./backend/db');
 
-const {
-    hashPassword,
-    verifyPassword
-} = require('./backend/passwords');
 const app = express();
+const path = require('node:path');
+const {hashPassword, verifyPassword, hashToken, newToken, validPassword, admin, isPublic, clientAllowed} = require('./backend/security');
+const origins = new Set((process.env.ALLOWED_ORIGINS || 'https://glowcurlapp.netlify.app,http://localhost:3000,http://127.0.0.1:3000').split(',').map(x=>x.trim()));
+app.disable('x-powered-by');
 
-app.use(cors());
-app.use(express.json());
-app.use(express.static(__dirname));
+app.use(cors({origin(origin, cb) { cb(null, !origin || origins.has(origin)); }}));
+app.use(express.json({limit:'100kb'}));
+app.get('/', (req,res)=>res.sendFile(path.join(__dirname,'index.html')));
+app.get('/index.html', (req,res)=>res.sendFile(path.join(__dirname,'index.html')));
+for (const dir of ['css','img','pages']) app.use('/'+dir, express.static(path.join(__dirname,dir)));
+for (const file of ['clientes.js','menu.js']) app.get('/js/'+file,(req,res)=>res.sendFile(path.join(__dirname,'js',file)));
+app.use('/api', async (req,res,next)=>{
+    res.set('Cache-Control','no-store');
+    const route = req.path.replace(/\/+$/, '') || '/';
+    if (isPublic(req.method, route)) return next();
+    const token = /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') || '')?.[1];
+    if (!token) return res.status(401).json({ok:false,mensaje:'Inicia sesión'});
+    try {
+        const [rows] = await pool.query(`SELECT u.id AS id_usuario,u.rol,c.id_cliente FROM sesiones_glow s JOIN usuarios u ON u.id=s.id_usuario LEFT JOIN clientes c ON c.id_usuario=u.id WHERE s.token_hash=? AND s.expira>UTC_TIMESTAMP()`,[hashToken(token)]);
+        if (!rows.length) return res.status(401).json({ok:false,mensaje:'Sesión vencida o inválida'});
+        req.usuario = rows[0]; req.tokenHash=hashToken(token);
+        if (route === '/logout' && req.method === 'POST') return next();
+        if (admin(req.usuario)) return next();
+        if (req.usuario.rol !== 'cliente' || !clientAllowed(req.method,route,req.usuario)) return res.status(403).json({ok:false,mensaje:'Acceso no autorizado'});
+        if (req.method === 'PUT' && route.startsWith('/usuarios/')) {
+            // El cliente no puede cambiar su rol ni contraseña mediante edición de perfil.
+            req.body = {...req.body, rol:'cliente', password:undefined};
+        }
+        if (req.method === 'POST' && ['/citas','/ventas'].includes(route)) {
+            if (!req.usuario.id_cliente) return res.status(403).json({ok:false,mensaje:'Cliente no asociado'});
+            req.body = {...req.body,id_usuario:req.usuario.id_usuario,id_cliente:req.usuario.id_cliente,estado:'Pendiente'};
+        }
+        return next();
+    } catch(e) { return errorServidor(res,'No se pudo validar la sesión',e); }
+});
+app.post('/api/logout',async(req,res)=>{
+    await pool.query('DELETE FROM sesiones_glow WHERE token_hash=?',[req.tokenHash]);
+    res.json({ok:true});
+});
+app.get('/api/perfil',async(req,res)=>{
+    const [rows]=await pool.query(`SELECT u.id AS id_usuario,u.nombre,u.apellido,u.correo,u.telefono,u.cabello,u.cabello AS tipo_cabello,u.rol,c.id_cliente FROM usuarios u LEFT JOIN clientes c ON c.id_usuario=u.id WHERE u.id=?`,[req.usuario.id_usuario]);
+    if(!rows.length) return res.status(404).json({ok:false,mensaje:'Perfil no encontrado'});
+    res.json({ok:true,usuario:rows[0]});
+});
 
 // ======================================
 // FUNCIONES AUXILIARES
 // ======================================
 
 function errorServidor(res, mensaje, error) {
-    console.error(mensaje, error);
+    console.error(mensaje, error.code || error.name);
 
     return res.status(500).json({
         ok: false,
-        mensaje,
-        error: error.message
+        mensaje
     });
 }
 
@@ -65,7 +100,7 @@ app.post('/api/clientes', async (req, res) => {
         password
     } = req.body;
 
-    if (!nombre || !apellido || !correo || !telefono || !cabello || !password) {
+    if (!nombre || !apellido || typeof correo !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo) || !telefono || !cabello || !validPassword(password)) {
         return res.status(400).json({
             ok: false,
             mensaje: 'Complete todos los campos obligatorios'
@@ -102,7 +137,7 @@ app.post('/api/clientes', async (req, res) => {
             `INSERT INTO usuarios
             (nombre, apellido, correo, telefono, cabello, password, rol)
             VALUES (?, ?, ?, ?, ?, ?, 'cliente')`,
-            [nombre, apellido, correo, telefono, cabello, password]
+            [nombre, apellido, correo, telefono, cabello, await hashPassword(password)]
         );
 
         const idUsuario = usuario.insertId;
@@ -160,7 +195,6 @@ app.get('/api/usuarios', async (req, res) => {
     }
 });
 
-
 app.post('/api/usuarios', async (req, res) => {
     const {
         nombre,
@@ -175,7 +209,7 @@ app.post('/api/usuarios', async (req, res) => {
 
     const tipoCabello = cabello || tipo_cabello;
 
-    if (!nombre || !apellido || !correo || !telefono || !password || !rol) {
+    if (!nombre || !apellido || !correo || !telefono || !validPassword(password) || !rol) {
         return res.status(400).json({
             ok: false,
             mensaje: 'Complete los campos obligatorios'
@@ -202,9 +236,6 @@ app.post('/api/usuarios', async (req, res) => {
             });
         }
 
-        // Proteger la contraseña antes de guardarla
-        const passwordHash = await hashPassword(password);
-
         const [resultado] = await pool.query(`
             INSERT INTO usuarios
             (nombre, apellido, correo, telefono, cabello, password, rol)
@@ -215,7 +246,7 @@ app.post('/api/usuarios', async (req, res) => {
             correo,
             telefono,
             tipoCabello,
-            passwordHash,
+            await hashPassword(password),
             rol
         ]);
 
@@ -229,7 +260,6 @@ app.post('/api/usuarios', async (req, res) => {
         errorServidor(res, 'Error al guardar el usuario', error);
     }
 });
-
 
 app.put('/api/usuarios/:id', async (req, res) => {
     const { id } = req.params;
@@ -254,21 +284,11 @@ app.put('/api/usuarios/:id', async (req, res) => {
         });
     }
 
-    if (!['ondulado', 'rizo', 'afro'].includes(tipoCabello)) {
-        return res.status(400).json({
-            ok: false,
-            mensaje: 'El tipo de cabello no es válido'
-        });
-    }
-
     try {
         let resultado;
 
-        if (password && password.trim() !== '') {
-
-            // Generar un hash para la nueva contraseña
-            const passwordHash = await hashPassword(password);
-
+        if (password) {
+            if (!validPassword(password)) return res.status(400).json({ok:false,mensaje:'Contraseña inválida'});
             [resultado] = await pool.query(`
                 UPDATE usuarios
                 SET nombre = ?,
@@ -280,19 +300,10 @@ app.put('/api/usuarios/:id', async (req, res) => {
                     rol = ?
                 WHERE id = ?
             `, [
-                nombre,
-                apellido,
-                correo,
-                telefono,
-                tipoCabello,
-                passwordHash,
-                rol,
-                id
+                nombre, apellido, correo, telefono,
+                tipoCabello, await hashPassword(password), rol, id
             ]);
-
         } else {
-
-            // Actualizar los datos sin modificar la contraseña
             [resultado] = await pool.query(`
                 UPDATE usuarios
                 SET nombre = ?,
@@ -303,13 +314,8 @@ app.put('/api/usuarios/:id', async (req, res) => {
                     rol = ?
                 WHERE id = ?
             `, [
-                nombre,
-                apellido,
-                correo,
-                telefono,
-                tipoCabello,
-                rol,
-                id
+                nombre, apellido, correo, telefono,
+                tipoCabello, rol, id
             ]);
         }
 
@@ -320,6 +326,7 @@ app.put('/api/usuarios/:id', async (req, res) => {
             });
         }
 
+        if (password) await pool.query('DELETE FROM sesiones_glow WHERE id_usuario=?',[id]);
         res.json({
             ok: true,
             mensaje: 'Usuario actualizado correctamente'
@@ -329,7 +336,6 @@ app.put('/api/usuarios/:id', async (req, res) => {
         errorServidor(res, 'Error al actualizar el usuario', error);
     }
 });
-
 
 app.delete('/api/usuarios/:id', async (req, res) => {
     const { id } = req.params;
@@ -364,7 +370,7 @@ app.delete('/api/usuarios/:id', async (req, res) => {
 app.post('/api/login', async (req, res) => {
     const { correo, password } = req.body;
 
-    if (!correo || !password) {
+    if (typeof correo !== 'string' || typeof password !== 'string' || !correo || !password || Buffer.byteLength(password)>1024) {
         return res.status(400).json({
             ok: false,
             mensaje: 'Ingrese correo y contraseña'
@@ -381,12 +387,12 @@ app.post('/api/login', async (req, res) => {
                 telefono,
                 cabello,
                 cabello AS tipo_cabello,
-                rol
+                rol, password
             FROM usuarios
-            WHERE correo = ? AND password = ?
-        `, [correo, password]);
+            WHERE correo = ?
+        `, [correo]);
 
-        if (usuarios.length === 0) {
+        if (usuarios.length === 0 || !(await verifyPassword(password, usuarios[0].password))) {
             return res.status(401).json({
                 ok: false,
                 mensaje: 'Correo o contraseña incorrectos'
@@ -394,6 +400,7 @@ app.post('/api/login', async (req, res) => {
         }
 
         const usuario = usuarios[0];
+        delete usuario.password;
 
         const [clientes] = await pool.query(
             'SELECT id_cliente FROM clientes WHERE id_usuario = ?',
@@ -404,7 +411,11 @@ app.post('/api/login', async (req, res) => {
             usuario.id_cliente = clientes[0].id_cliente;
         }
 
+        const token = newToken();
+        await pool.query('DELETE FROM sesiones_glow WHERE expira <= UTC_TIMESTAMP()');
+        await pool.query('INSERT INTO sesiones_glow (token_hash,id_usuario,expira) VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 8 HOUR))',[hashToken(token),usuario.id_usuario]);
         res.json({
+            token,
             ok: true,
             mensaje: 'Inicio de sesión exitoso',
             usuario
@@ -1692,8 +1703,8 @@ app.delete('/api/citas/:id', async (req, res) => {
         const [resultado] = await pool.query(
             `UPDATE citas
              SET estado = 'Cancelada'
-             WHERE id_cita = ?`,
-            [id]
+             WHERE id_cita = ? AND (? = 1 OR id_cliente = ?)`,
+            [id, admin(req.usuario) ? 1 : 0, req.usuario.id_cliente || null]
         );
 
         if (resultado.affectedRows === 0) {
@@ -2259,8 +2270,11 @@ app.post('/api/ventas', async (req, res) => {
 // INICIAR SERVIDOR
 // ======================================
 
+app.use((err,req,res,next)=>{ if(res.headersSent) return next(err); return errorServidor(res,'No se pudo procesar la solicitud',err); });
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, '0.0.0.0', () => {
+if (require.main === module) app.listen(PORT, '0.0.0.0', () => {
     console.log(`Servidor Glow Curl App ejecutándose en el puerto ${PORT}`);
 });
+
+module.exports = app;

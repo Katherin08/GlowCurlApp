@@ -1,14 +1,14 @@
 const mysql = require('mysql2/promise');
+require('dotenv').config();
 
-// Variables de Railway o configuración local
-const host = process.env.MYSQLHOST || process.env.DB_HOST;
-const user = process.env.MYSQLUSER || process.env.DB_USER;
-const password = process.env.MYSQLPASSWORD || process.env.DB_PASSWORD;
-const database = process.env.MYSQLDATABASE || process.env.DB_NAME;
-const port = Number(process.env.MYSQLPORT || process.env.DB_PORT || 3306);
+const host = process.env.DB_HOST;
+const user = process.env.DB_USER;
+const password = process.env.DB_PASSWORD;
+const database = process.env.DB_NAME;
+const port = Number(process.env.DB_PORT || 4000);
 
-if (!host || !user || !database) {
-    throw new Error('Faltan variables de conexión MySQL');
+if (!host || !user || !password || !database) {
+    throw new Error('Faltan variables de conexión');
 }
 
 const esLocal = ['localhost', '127.0.0.1'].includes(host);
@@ -23,18 +23,9 @@ const pool = mysql.createPool({
     connectionLimit: 10,
     queueLimit: 0,
     ssl: esLocal ? undefined : {
-        rejectUnauthorized: false
+        minVersion: 'TLSv1.2',
+        rejectUnauthorized: true
     }
 });
-
-(async () => {
-    try {
-        const connection = await pool.getConnection();
-        console.log('¡Conexión exitosa a MySQL!');
-        connection.release();
-    } catch (error) {
-        console.error('Error al conectar a MySQL:', error.message);
-    }
-})();
 
 module.exports = pool;
