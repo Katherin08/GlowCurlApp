@@ -4,7 +4,14 @@
    Conexión con Node.js y MySQL
 ========================================== */
 
-const API = "https://glowcurl-backend.onrender.com/api";
+const API = (["localhost", "127.0.0.1"].includes(location.hostname) && location.port === "3000")
+    ? location.origin + "/api" : "https://glowcurl-backend.onrender.com/api";
+const TOKEN_KEY = "glow_token";
+function limpiarSesion() {
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem("usuarioActual");
+    localStorage.removeItem("usuarioActual");
+}
 
 // ==========================================
 // SESIÓN
@@ -12,14 +19,15 @@ const API = "https://glowcurl-backend.onrender.com/api";
 
 function getUsuario() {
     try {
-        return JSON.parse(localStorage.getItem("usuarioActual")) || null;
+        return sessionStorage.getItem(TOKEN_KEY) ? JSON.parse(sessionStorage.getItem("usuarioActual")) || null : null;
     } catch {
         return null;
     }
 }
 
 function guardarSesion(usuario) {
-    localStorage.setItem("usuarioActual", JSON.stringify(usuario));
+    sessionStorage.setItem("usuarioActual", JSON.stringify(usuario));
+    localStorage.removeItem("usuarioActual");
 }
 
 function correoUsuario(usuario) {
@@ -35,10 +43,12 @@ function formatoPrecio(valor) {
 // ==========================================
 
 async function solicitar(ruta, opciones = {}) {
+    const token = sessionStorage.getItem(TOKEN_KEY);
     const respuesta = await fetch(API + ruta, {
         ...opciones,
         headers: {
             "Content-Type": "application/json",
+            ...(token ? { Authorization: "Bearer " + token } : {}),
             ...(opciones.headers || {})
         }
     });
@@ -52,6 +62,7 @@ async function solicitar(ruta, opciones = {}) {
     }
 
     if (!respuesta.ok) {
+        if (respuesta.status === 401 && ruta !== "/login") limpiarSesion();
         throw new Error(datos.mensaje || "Error en la solicitud.");
     }
 
@@ -89,9 +100,10 @@ function protegerPaginaPrivada() {
     return true;
 }
 
-function cerrarSesion() {
-    localStorage.removeItem("usuarioActual");
-    window.location.href = "../auth/loginCliente.html";
+async function cerrarSesion() {
+    try { if (sessionStorage.getItem(TOKEN_KEY)) await solicitar("/logout", {method:"POST"}); }
+    catch { alert("No se pudo confirmar el cierre en el servidor. La sesión local se cerrará."); }
+    finally { limpiarSesion(); window.location.href = "../auth/loginCliente.html"; }
 }
 
 // ==========================================
@@ -122,6 +134,8 @@ async function registrarCliente() {
         alert("Selecciona un tipo de cabello válido.");
         return;
     }
+
+    if (password.length < 8) { alert("La contraseña debe tener al menos 8 caracteres."); return; }
 
     if (password !== confirmar) {
         alert("Las contraseñas no coinciden.");
@@ -177,13 +191,15 @@ async function ingresarCliente() {
             body: JSON.stringify({ correo, password })
         });
 
+        if (!resultado.token) throw new Error("El backend aún no tiene la nueva autenticación.");
+        sessionStorage.setItem(TOKEN_KEY, resultado.token);
         guardarSesion(resultado.usuario);
 
         alert("¡Bienvenido/a a Glow Curl!");
 
         const volver = new URLSearchParams(window.location.search).get("volver");
 
-        if (volver) {
+        if (volver && /^\.\.\/cliente\/[a-zA-Z]+\.html$/.test(volver)) {
             window.location.href = volver;
         } else {
             window.location.href = "../cliente/inicioCliente.html";
@@ -220,11 +236,8 @@ async function cargarPerfil() {
     if (!usuario) return;
 
     try {
-        const resultado = await solicitar("/usuarios");
-
-        const datos = (resultado.usuarios || []).find(
-            persona => Number(persona.id_usuario) === Number(usuario.id_usuario)
-        );
+        const resultado = await solicitar("/perfil");
+        const datos = resultado.usuario;
 
         if (!datos) {
             alert("No se encontró la información de tu perfil.");

@@ -1,24 +1,27 @@
 {
   "name": "glowcurlapp",
   "version": "1.0.0",
-  "description": "Glow Curl App es una aplicación web desarrollada como proyecto formativo del programa Análisis y Desarrollo de Software (ADSO) del SENA.",
-  "main": "index.js",
+  "description": "Glow Curl App es una aplicaci\u00f3n web desarrollada como proyecto formativo del programa An\u00e1lisis y Desarrollo de Software (ADSO) del SENA.",
+  "main": "server.js",
   "scripts": {
     "test": "jest",
-    "start": "node server.js"
+    "start": "node server.js",
+    "build": "node scripts/build-public.js",
+    "migrate:security": "node backend/migrate-security.js",
+    "test:security": "node --test tests/*.test.cjs"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/KatherinShaiel2/GlowCurlApp.git"
+    "url": "git+https://github.com/Katherin08/GlowCurlApp.git"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/KatherinShaiel2/GlowCurlApp/issues"
+    "url": "https://github.com/Katherin08/GlowCurlApp/issues"
   },
-  "homepage": "https://github.com/KatherinShaiel2/GlowCurlApp#readme",
+  "homepage": "https://github.com/Katherin08/GlowCurlApp#readme",
   "devDependencies": {
     "jest": "^30.4.2"
   },
@@ -35,7 +38,6 @@
     "babel-preset-jest": "^30.4.0",
     "balanced-match": "^1.0.2",
     "baseline-browser-mapping": "^2.11.14",
-    "bcryptjs": "^3.0.3",
     "brace-expansion": "^2.1.4",
     "browserslist": "^4.28.8",
     "bser": "^2.1.1",
@@ -210,5 +212,10 @@
     "yargs": "^17.7.3",
     "yargs-parser": "^21.1.1",
     "yocto-queue": "^0.1.0"
+  },
+  "jest": {
+    "testMatch": [
+      "<rootDir>/js/**/*.test.js"
+    ]
   }
 }
