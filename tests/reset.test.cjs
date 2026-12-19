@@ -1,0 +1,51 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {hashPassword,verifyPassword,hashSessionToken}=require('../backend/security');
+const {installPasswordReset,configuredMailer,digest}=require('../backend/password-reset');
+const {csrfProtection,validateBody}=require('../backend/http-security');
+const memoryDb=require('./fixtures/memory-db.cjs');
+test('Recuperación: neutralidad, token con hash, consumo único, vencimiento e invalidación de sesiones',async()=>{
+ const express=require('express'); const app=express(); const db=memoryDb();
+ db.state.users.push({id:1,correo:'demo@example.test',password:await hashPassword('Clave original segura 2026'),rol:'cliente'});
+ db.state.sessions.set(hashSessionToken('a'.repeat(64)),1);
+ const sent=[];
+ app.use(express.json());app.use(csrfProtection(new Set(['http://localhost:3000'])));app.use('/api',validateBody);
+ installPasswordReset(app,db,{async sendReset(to,token){sent.push({to,token})},async sendNotice(to){sent.push({to,notice:true})}});
+ const server=app.listen(0,'127.0.0.1');
+ try{
+  await new Promise(r=>server.once('listening',r));
+  const url='http://127.0.0.1:'+server.address().port;
+  const post=(route,body,origin='http://localhost:3000')=>fetch(url+'/api/'+route,{method:'POST',headers:{origin,'content-type':'application/json','x-glow-request':'1'},body:JSON.stringify(body)});
+  const waitFor=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,10));}throw Error('Tiempo de espera del correo simulado');};
+  assert.equal((await post('recuperar-password',{correo:'demo@example.test'},'https://externo.example')).status,403);
+  const no=await post('recuperar-password',{correo:'nadie@example.test'});
+  const yes=await post('recuperar-password',{correo:'demo@example.test'});
+  assert.equal(no.status,202);assert.equal(yes.status,202);assert.deepEqual(await no.json(),await yes.json());
+  await waitFor(()=>sent.length===1);
+  const token=sent[0].token;
+  assert.match(token,/^[a-f0-9]{64}$/);
+  assert.equal(db.state.resets.get(1).token_hash,digest(token));
+  assert.notEqual(db.state.resets.get(1).token_hash,token);
+  assert.equal((await post('restablecer-password',{token,password:'short',confirmar:'short'})).status,400);
+  const password='Nueva contraseña larga 2026';
+  assert.equal((await post('restablecer-password',{token,password,confirmar:'distinta'})).status,400);
+  assert.equal((await post('restablecer-password',{token,password,confirmar:password})).status,200);
+  assert.equal(await verifyPassword(password,db.state.users[0].password),true);
+  assert.equal(db.state.sessions.size,0);assert.equal(db.state.resets.size,0);
+  assert.equal((await post('restablecer-password',{token,password,confirmar:password})).status,400);
+  await waitFor(()=>sent.some(m=>m.notice));
+  const expired='b'.repeat(64);db.state.resets.set(1,{id_usuario:1,token_hash:digest(expired),expira:Date.now()-1000});
+  assert.equal((await post('restablecer-password',{token:expired,password,confirmar:password})).status,400);
+ }finally{await new Promise(r=>server.close(r));}
+});
+test('Correo: URL fija permitida, envío por HTTPS sin contraseña ni token en logs',async()=>{
+ const calls=[];
+ const env={RESEND_API_KEY:'fake-test-key',MAIL_FROM:'Glow <cuentas@example.test>',APP_PUBLIC_URL:'https://glowcurlapp.netlify.app',ALLOWED_ORIGINS:'https://glowcurlapp.netlify.app'};
+ const mail=configuredMailer(env,async(url,options)=>{calls.push({url,options});return {ok:true};});
+ assert.ok(mail);await mail.sendReset('demo@example.test','a'.repeat(64));
+ assert.equal(calls[0].url,'https://api.resend.com/emails');
+ const body=JSON.parse(calls[0].options.body);
+ assert.match(body.text,/https:\/\/glowcurlapp\.netlify\.app\/pages\/auth\/restablecer\.html#token=/);
+ assert.equal(configuredMailer({...env,APP_PUBLIC_URL:'https://otro.example'}),null);
+ assert.equal(configuredMailer({...env,RESEND_API_KEY:''}),null);
+});

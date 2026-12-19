@@ -644,6 +644,7 @@
 }
 
     </style>
+    <link rel="stylesheet" href="css/cookies.css">
 </head>
 
 <body>
@@ -659,7 +660,7 @@
             type="button"
             aria-label="Abrir menú"
             aria-expanded="false"
-            onclick="toggleMenuInicio()">
+            data-glow-click="menuInicio">
         ☰
     </button>
 
@@ -709,7 +710,7 @@
 
             <div class="portada-decoracion-wrapper">
                 <div class="portada-decoracion" aria-label="Logo Glow Curl">
-                    <img src="img/logo.png" alt="Glow Curl Spa Logo" onerror="this.src='img/logo.png'; this.onerror=null;">
+                    <img src="img/logo.png" alt="Glow Curl Spa Logo">
                 </div>
             </div>
         </section>
@@ -844,23 +845,10 @@
 
     <footer>
         Glow Curl App · Tu cabello, tu esencia. ✨
+    <p><a style="color:inherit;text-decoration:underline" href="pages/legal/privacidad.html">Privacidad</a> · <a style="color:inherit;text-decoration:underline" href="pages/legal/terminos.html">Términos de uso</a></p>
     </footer>
-    <script>
-    function toggleMenuInicio() {
-        const navegacion = document.getElementById("navegacionInicio");
-        const boton = document.querySelector(".menu-inicio-toggle");
+    <script src="js/inicio-publico.js"></script>
 
-        const abierto = navegacion.classList.toggle("activo");
-
-        boton.setAttribute("aria-expanded", abierto);
-        boton.setAttribute(
-            "aria-label",
-            abierto ? "Cerrar menú" : "Abrir menú"
-        );
-
-        boton.textContent = abierto ? "×" : "☰";
-    }
-</script>
-
+    <script src="js/ui-security.js"></script>
 </body>
 </html>

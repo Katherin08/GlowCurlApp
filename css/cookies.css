@@ -1,0 +1,26 @@
+.glow-cookie-panel[hidden], .glow-cookie-link[hidden] { display: none !important; }
+.glow-cookie-panel {
+    position: fixed; bottom: 18px; right: 18px; z-index: 10000;
+    width: min(440px, calc(100% - 36px)); box-sizing: border-box;
+    background: #fffaf6; color: #3c2924; border: 1px solid #e7c7b7;
+    padding: 22px; border-radius: 18px; box-shadow: 0 8px 35px #3c292433;
+    font-family: "Plus Jakarta Sans", sans-serif; line-height: 1.55;
+    text-align: left; max-height: 85vh; overflow: auto;
+}
+.glow-cookie-panel h2 { margin: 0 0 8px; font-size: 20px; color: #563729; }
+.glow-cookie-panel p { margin: 0 0 12px; font-size: 14px; color: #49372e; }
+.glow-cookie-panel .glow-cookie-details { font-size: 12px; }
+.glow-cookie-ok, .glow-cookie-link {
+    border: 0; border-radius: 10px; font: 600 13px "Plus Jakarta Sans", sans-serif;
+    background: #784938; color: white; padding: 11px 18px; cursor: pointer;
+}
+.glow-cookie-ok { width: 100%; }
+.glow-cookie-link { position: fixed; bottom: 12px; right: 12px; z-index: 9999; padding: 8px 12px; }
+.glow-cookie-ok:focus-visible, .glow-cookie-link:focus-visible { outline: 3px solid #bf6884; outline-offset: 3px; }
+@media(max-width: 500px) { .glow-cookie-panel { right: 12px; bottom: 12px; width: calc(100% - 24px); padding: 16px; } }
+/* Impedir que los estilos globales de los formularios conviertan el acceso
+   de Cookies en un botón de ancho completo que tape los campos. */
+.glow-cookie-link { width: auto; max-width: calc(100% - 24px); margin: 0; box-shadow: 0 3px 10px #3c29242b; transform:none; }
+.glow-cookie-link:hover, .glow-cookie-ok:hover { background:#694032; transform:none; }
+.glow-cookie-ok { margin: 8px 0 0; }
+.glow-cookie-link.glow-cookie-link-inline { position: static; display:block; width:auto; min-width:0; margin:18px auto 0; padding:8px 12px; color:#fff; background:#784938; box-shadow:none; font-size:12px; }

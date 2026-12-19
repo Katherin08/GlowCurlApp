@@ -13,23 +13,24 @@
     <link rel="stylesheet" href="../../css/style.css">
 
     <link rel="stylesheet" href="../../css/acercaCliente.css">
+    <link rel="stylesheet" href="../../css/cookies.css">
 </head>
 
 <body>
 
     <button class="menu-toggle"
             type="button"
-            onclick="toggleMenu()"
+            data-glow-click="menu"
             aria-label="Abrir menú"
             aria-controls="sidebar">
         ☰
     </button>
 
-    <div class="overlay" onclick="cerrarMenu()"></div>
+    <div class="overlay" data-glow-click="cerrarMenu"></div>
 
     <nav class="sidebar" id="sidebar">
         <div class="sidebar-header">
-            <img src="../../img/logo.png" alt="Logo Glow Curl" class="sidebar-logo-img" onerror="this.src='../../img/logo.png'; this.onerror=null;">
+            <img src="../../img/logo.png" alt="Logo Glow Curl" class="sidebar-logo-img">
             <div class="sidebar-logo-texto">Glow <span>Curl</span></div>
         </div>
 
@@ -48,7 +49,7 @@
                 </a>
             </li>
             <li>
-                <a href="#" onclick="cerrarSesion(); return false;">
+                <a href="#" data-glow-click="logout">
                     Cerrar sesión
                 </a>
             </li>
@@ -59,7 +60,7 @@
 
         <header class="encabezado">
             <div class="encabezado-titulo-box">
-                <img src="../../img/logo.png" alt="Logo Glow Curl Spa" class="encabezado-logo" onerror="this.src='../../img/logo.png'; this.onerror=null;">
+                <img src="../../img/logo.png" alt="Logo Glow Curl Spa" class="encabezado-logo">
                 <h1>Sobre Glow Curl</h1>
             </div>
 
@@ -153,5 +154,6 @@
     <script src="../../js/menu.js"></script>
     <script src="../../js/clientes.js"></script>
 
+    <script src="../../js/ui-security.js"></script>
 </body>
 </html>

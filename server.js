@@ -2,32 +2,55 @@
 require('dotenv').config();
 
 const express = require('express');
-const cors = require('cors');
 const pool = require('./backend/db');
 
 const app = express();
+const {installPasswordReset}=require('./backend/password-reset');
+function sql(connection, statement, values = []) {
+    return connection.execute(statement, values.map(value => value === undefined ? null : value));
+}
 const path = require('node:path');
-const {hashPassword, verifyPassword, hashToken, newToken, validPassword, admin, isPublic, clientAllowed} = require('./backend/security');
-const origins = new Set((process.env.ALLOWED_ORIGINS || 'https://glowcurlapp.netlify.app,http://localhost:3000,http://127.0.0.1:3000').split(',').map(x=>x.trim()));
+const {hashPassword, verifyPassword, hashToken, hashSessionToken, newToken, validPassword, admin, isPublic, clientAllowed} = require('./backend/security');
+const {production,cookieName,cookieOptions,sessionToken,SESSION_MS,headers,csrfProtection,validateBody,limiter} = require('./backend/http-security');
+const origins = new Set((process.env.ALLOWED_ORIGINS || (production ? 'https://glowcurlapp.netlify.app,https://glowcurl-backend.onrender.com' : 'http://localhost:3000,http://127.0.0.1:3000')).split(',').map(x=>x.trim()).filter(Boolean));
 app.disable('x-powered-by');
-
-app.use(cors({origin(origin, cb) { cb(null, !origin || origins.has(origin)); }}));
-app.use(express.json({limit:'100kb'}));
+app.set('case sensitive routing', true);
+const trustedHops = Number(process.env.TRUST_PROXY_HOPS || 0);
+if (Number.isInteger(trustedHops) && trustedHops > 0) app.set('trust proxy',trustedHops);
+app.use(headers);
+app.use('/api',(req,res,next)=>{res.set('Cache-Control','private, no-store');next();});
+app.use('/api', csrfProtection(origins));
+app.use('/api', limiter({limit:600,windowMs:60000,key:req=>req.ip}));
+app.use(express.json({limit:'100kb',strict:true}));
+app.use('/api', validateBody);
+const loginLimit = limiter({limit:30,windowMs:15*60000,key:req=>req.ip});
+const accountLimit = limiter({limit:10,windowMs:15*60000,key:req=>typeof req.body.correo==='string' ? hashToken(req.body.correo.trim().toLowerCase().slice(0,254)) : null});
+const registerLimit = limiter({limit:10,windowMs:60*60000,key:req=>req.ip});
+let costlyRequests = 0;
+function limitPasswordWork(req,res,next) {
+    if(costlyRequests>=4) return res.status(429).set('Retry-After','10').json({ok:false,mensaje:'Servidor ocupado, intenta más tarde.'});
+    costlyRequests++;
+    let released=false;
+    const release=()=>{if(!released){released=true;costlyRequests--;}};
+    res.once('finish',release); res.once('close',release);
+    next();
+}
+app.post('/api/login',loginLimit,accountLimit,limitPasswordWork);
+app.post('/api/clientes',registerLimit,limitPasswordWork);
 app.get('/', (req,res)=>res.sendFile(path.join(__dirname,'index.html')));
 app.get('/index.html', (req,res)=>res.sendFile(path.join(__dirname,'index.html')));
-for (const dir of ['css','img','pages']) app.use('/'+dir, express.static(path.join(__dirname,dir)));
-for (const file of ['clientes.js','menu.js']) app.get('/js/'+file,(req,res)=>res.sendFile(path.join(__dirname,'js',file)));
+for (const dir of ['css','img','pages']) app.use('/'+dir, express.static(path.join(__dirname,dir),{dotfiles:'deny'}));
+for (const file of ['clientes.js','menu.js','ui-security.js','inicio-publico.js','inicioCliente.js','serviciosCliente.js','citasCliente.js','historialCliente.js','recuperacion.js']) app.get('/js/'+file,(req,res)=>res.sendFile(path.join(__dirname,'js',file)));
 app.use('/api', async (req,res,next)=>{
-    res.set('Cache-Control','no-store');
     const route = req.path.replace(/\/+$/, '') || '/';
     if (isPublic(req.method, route)) return next();
-    const token = /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') || '')?.[1];
+    const token = sessionToken(req.get('cookie'));
+    if (route === '/logout' && req.method === 'POST') { req.tokenHash = token ? hashSessionToken(token) : null; return next(); }
     if (!token) return res.status(401).json({ok:false,mensaje:'Inicia sesión'});
     try {
-        const [rows] = await pool.query(`SELECT u.id AS id_usuario,u.rol,c.id_cliente FROM sesiones_glow s JOIN usuarios u ON u.id=s.id_usuario LEFT JOIN clientes c ON c.id_usuario=u.id WHERE s.token_hash=? AND s.expira>UTC_TIMESTAMP()`,[hashToken(token)]);
+        const [rows] = await sql(pool,`SELECT u.id AS id_usuario,u.rol,c.id_cliente FROM sesiones_glow s JOIN usuarios u ON u.id=s.id_usuario LEFT JOIN clientes c ON c.id_usuario=u.id WHERE s.token_hash=? AND s.expira>UTC_TIMESTAMP()`,[hashSessionToken(token)]);
         if (!rows.length) return res.status(401).json({ok:false,mensaje:'Sesión vencida o inválida'});
-        req.usuario = rows[0]; req.tokenHash=hashToken(token);
-        if (route === '/logout' && req.method === 'POST') return next();
+        req.usuario = rows[0]; req.tokenHash=hashSessionToken(token);
         if (admin(req.usuario)) return next();
         if (req.usuario.rol !== 'cliente' || !clientAllowed(req.method,route,req.usuario)) return res.status(403).json({ok:false,mensaje:'Acceso no autorizado'});
         if (req.method === 'PUT' && route.startsWith('/usuarios/')) {
@@ -41,12 +64,14 @@ app.use('/api', async (req,res,next)=>{
         return next();
     } catch(e) { return errorServidor(res,'No se pudo validar la sesión',e); }
 });
+installPasswordReset(app,pool);
 app.post('/api/logout',async(req,res)=>{
-    await pool.query('DELETE FROM sesiones_glow WHERE token_hash=?',[req.tokenHash]);
+    if (req.tokenHash) await sql(pool,'DELETE FROM sesiones_glow WHERE token_hash=?',[req.tokenHash]);
+    res.clearCookie(cookieName,cookieOptions);
     res.json({ok:true});
 });
 app.get('/api/perfil',async(req,res)=>{
-    const [rows]=await pool.query(`SELECT u.id AS id_usuario,u.nombre,u.apellido,u.correo,u.telefono,u.cabello,u.cabello AS tipo_cabello,u.rol,c.id_cliente FROM usuarios u LEFT JOIN clientes c ON c.id_usuario=u.id WHERE u.id=?`,[req.usuario.id_usuario]);
+    const [rows]=await sql(pool,`SELECT u.id AS id_usuario,u.nombre,u.apellido,u.correo,u.telefono,u.cabello,u.cabello AS tipo_cabello,u.rol,c.id_cliente FROM usuarios u LEFT JOIN clientes c ON c.id_usuario=u.id WHERE u.id=?`,[req.usuario.id_usuario]);
     if(!rows.length) return res.status(404).json({ok:false,mensaje:'Perfil no encontrado'});
     res.json({ok:true,usuario:rows[0]});
 });
@@ -56,6 +81,10 @@ app.get('/api/perfil',async(req,res)=>{
 // ======================================
 
 function errorServidor(res, mensaje, error) {
+    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ok:false,mensaje:'El registro ya existe.'});
+    if (error.code === 'ER_ROW_IS_REFERENCED_2') return res.status(409).json({ok:false,mensaje:'No se puede eliminar un registro relacionado con otros datos.'});
+    if (error.code === 'ER_NO_REFERENCED_ROW_2') return res.status(400).json({ok:false,mensaje:'El registro relacionado no existe.'});
+    if (error.code === 'PASSWORD_BUSY') return res.status(429).set('Retry-After','10').json({ok:false,mensaje:'Servidor ocupado, intenta más tarde.'});
     console.error(mensaje, error.code || error.name);
 
     return res.status(500).json({
@@ -64,6 +93,23 @@ function errorServidor(res, mensaje, error) {
     });
 }
 
+function textoValido(valor,max) {
+    return typeof valor === 'string' && valor.trim().length>0 && valor.length<=max;
+}
+function correoValido(valor) {
+    return textoValido(valor,254) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valor);
+}
+function fechaValida(fecha) {
+    if(typeof fecha!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return false;
+    const d=new Date(fecha+'T00:00:00Z');
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0,10)===fecha;
+}
+function horaValida(hora) {return typeof hora==='string' && /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(hora);}
+function fechaHoraBogota() {
+    const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date());
+    const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));
+    return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute;
+}
 function esNumeroPositivo(valor) {
     return Number.isFinite(Number(valor)) && Number(valor) > 0;
 }
@@ -74,7 +120,7 @@ function esNumeroPositivo(valor) {
 
 app.get('/api/prueba-db', async (req, res) => {
     try {
-        const [resultado] = await pool.query('SELECT 1 AS conectado');
+        const [resultado] = await sql(pool,'SELECT 1 AS conectado');
 
         res.json({
             ok: true,
@@ -97,13 +143,14 @@ app.post('/api/clientes', async (req, res) => {
         correo,
         telefono,
         cabello,
-        password
+        password, acepta_privacidad
     } = req.body;
 
-    if (!nombre || !apellido || typeof correo !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo) || !telefono || !cabello || !validPassword(password)) {
+    if (acepta_privacidad !== true) return res.status(400).json({ok:false,mensaje:'Lee y acepta el tratamiento de datos para crear la cuenta.'});
+    if (!textoValido(nombre,120) || !textoValido(apellido,120) || !correoValido(correo) || !textoValido(telefono,30) || !cabello || !validPassword(password)) {
         return res.status(400).json({
             ok: false,
-            mensaje: 'Complete todos los campos obligatorios'
+            mensaje: 'Complete los campos obligatorios. La contraseña nueva debe tener al menos 15 caracteres.'
         });
     }
 
@@ -119,9 +166,9 @@ app.post('/api/clientes', async (req, res) => {
     try {
         await conexion.beginTransaction();
 
-        const [existente] = await conexion.query(
+        const [existente] = await sql(conexion,
             'SELECT id FROM usuarios WHERE correo = ?',
-            [correo]
+            [correo.trim().toLowerCase()]
         );
 
         if (existente.length > 0) {
@@ -133,16 +180,17 @@ app.post('/api/clientes', async (req, res) => {
             });
         }
 
-        const [usuario] = await conexion.query(
+        const [usuario] = await sql(conexion,
             `INSERT INTO usuarios
             (nombre, apellido, correo, telefono, cabello, password, rol)
             VALUES (?, ?, ?, ?, ?, ?, 'cliente')`,
-            [nombre, apellido, correo, telefono, cabello, await hashPassword(password)]
+            [nombre, apellido, correo.trim().toLowerCase(), telefono, cabello, await hashPassword(password)]
         );
 
         const idUsuario = usuario.insertId;
+        await sql(conexion,'INSERT INTO autorizaciones_datos (id_usuario,version,fecha) VALUES (?, ?, UTC_TIMESTAMP())',[idUsuario,'2026-12-v1']);
 
-        const [cliente] = await conexion.query(
+        const [cliente] = await sql(conexion,
             `INSERT INTO clientes (id_usuario)
              VALUES (?)`,
             [idUsuario]
@@ -171,7 +219,7 @@ app.post('/api/clientes', async (req, res) => {
 
 app.get('/api/usuarios', async (req, res) => {
     try {
-        const [usuarios] = await pool.query(`
+        const [usuarios] = await sql(pool,`
             SELECT
                 id AS id_usuario,
                 nombre,
@@ -224,7 +272,7 @@ app.post('/api/usuarios', async (req, res) => {
     }
 
     try {
-        const [existente] = await pool.query(
+        const [existente] = await sql(pool,
             'SELECT id FROM usuarios WHERE correo = ?',
             [correo]
         );
@@ -236,7 +284,7 @@ app.post('/api/usuarios', async (req, res) => {
             });
         }
 
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             INSERT INTO usuarios
             (nombre, apellido, correo, telefono, cabello, password, rol)
             VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -277,7 +325,7 @@ app.put('/api/usuarios/:id', async (req, res) => {
 
     const tipoCabello = cabello || tipo_cabello;
 
-    if (!nombre || !apellido || !correo || !telefono || !rol) {
+    if (!textoValido(nombre,120) || !textoValido(apellido,120) || !correoValido(correo) || !textoValido(telefono,30) || !rol || !['ondulado','rizo','afro'].includes(tipoCabello)) {
         return res.status(400).json({
             ok: false,
             mensaje: 'Complete los campos obligatorios'
@@ -286,10 +334,15 @@ app.put('/api/usuarios/:id', async (req, res) => {
 
     try {
         let resultado;
+        if (!admin(req.usuario)) {
+            [resultado] = await sql(pool,'UPDATE usuarios SET nombre=?,apellido=?,telefono=?,cabello=? WHERE id=?',[nombre,apellido,telefono,tipoCabello,id]);
+            if (!resultado.affectedRows) return res.status(404).json({ok:false,mensaje:'Usuario no encontrado'});
+            return res.json({ok:true,mensaje:'Perfil actualizado correctamente'});
+        }
 
         if (password) {
             if (!validPassword(password)) return res.status(400).json({ok:false,mensaje:'Contraseña inválida'});
-            [resultado] = await pool.query(`
+            [resultado] = await sql(pool,`
                 UPDATE usuarios
                 SET nombre = ?,
                     apellido = ?,
@@ -304,7 +357,7 @@ app.put('/api/usuarios/:id', async (req, res) => {
                 tipoCabello, await hashPassword(password), rol, id
             ]);
         } else {
-            [resultado] = await pool.query(`
+            [resultado] = await sql(pool,`
                 UPDATE usuarios
                 SET nombre = ?,
                     apellido = ?,
@@ -326,7 +379,10 @@ app.put('/api/usuarios/:id', async (req, res) => {
             });
         }
 
-        if (password) await pool.query('DELETE FROM sesiones_glow WHERE id_usuario=?',[id]);
+        if (password || admin(req.usuario)) {
+            await sql(pool,'DELETE FROM sesiones_glow WHERE id_usuario=?',[id]);
+            await sql(pool,'DELETE FROM password_reset_glow WHERE id_usuario=?',[id]);
+        }
         res.json({
             ok: true,
             mensaje: 'Usuario actualizado correctamente'
@@ -341,7 +397,7 @@ app.delete('/api/usuarios/:id', async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [resultado] = await pool.query(
+        const [resultado] = await sql(pool,
             'DELETE FROM usuarios WHERE id = ?',
             [id]
         );
@@ -353,6 +409,7 @@ app.delete('/api/usuarios/:id', async (req, res) => {
             });
         }
 
+        await sql(pool,'DELETE FROM sesiones_glow WHERE id_usuario=?',[id]);
         res.json({
             ok: true,
             mensaje: 'Usuario eliminado correctamente'
@@ -370,7 +427,7 @@ app.delete('/api/usuarios/:id', async (req, res) => {
 app.post('/api/login', async (req, res) => {
     const { correo, password } = req.body;
 
-    if (typeof correo !== 'string' || typeof password !== 'string' || !correo || !password || Buffer.byteLength(password)>1024) {
+    if (typeof correo !== 'string' || typeof password !== 'string' || !correo || correo.length>254 || !password || Buffer.byteLength(password)>1024) {
         return res.status(400).json({
             ok: false,
             mensaje: 'Ingrese correo y contraseña'
@@ -378,7 +435,7 @@ app.post('/api/login', async (req, res) => {
     }
 
     try {
-        const [usuarios] = await pool.query(`
+        const [usuarios] = await sql(pool,`
             SELECT
                 id AS id_usuario,
                 nombre,
@@ -390,9 +447,11 @@ app.post('/api/login', async (req, res) => {
                 rol, password
             FROM usuarios
             WHERE correo = ?
-        `, [correo]);
+        `, [correo.trim().toLowerCase()]);
 
-        if (usuarios.length === 0 || !(await verifyPassword(password, usuarios[0].password))) {
+        const dummyHash = 'scrypt$' + '0'.repeat(32) + '$' + '0'.repeat(64);
+        const passwordMatches = await verifyPassword(password, usuarios[0]?.password || dummyHash);
+        if (usuarios.length === 0 || !passwordMatches) {
             return res.status(401).json({
                 ok: false,
                 mensaje: 'Correo o contraseña incorrectos'
@@ -400,9 +459,10 @@ app.post('/api/login', async (req, res) => {
         }
 
         const usuario = usuarios[0];
+        const verifiedHash = usuario.password;
         delete usuario.password;
 
-        const [clientes] = await pool.query(
+        const [clientes] = await sql(pool,
             'SELECT id_cliente FROM clientes WHERE id_usuario = ?',
             [usuario.id_usuario]
         );
@@ -411,11 +471,14 @@ app.post('/api/login', async (req, res) => {
             usuario.id_cliente = clientes[0].id_cliente;
         }
 
+        const previous = sessionToken(req.get('cookie'));
+        if (previous) await sql(pool,'DELETE FROM sesiones_glow WHERE token_hash=?',[hashSessionToken(previous)]);
         const token = newToken();
-        await pool.query('DELETE FROM sesiones_glow WHERE expira <= UTC_TIMESTAMP()');
-        await pool.query('INSERT INTO sesiones_glow (token_hash,id_usuario,expira) VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 8 HOUR))',[hashToken(token),usuario.id_usuario]);
+        await sql(pool,'DELETE FROM sesiones_glow WHERE expira <= UTC_TIMESTAMP()');
+        const [created]=await sql(pool,'INSERT INTO sesiones_glow (token_hash,id_usuario,expira) SELECT ?,id,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 8 HOUR) FROM usuarios WHERE id=? AND password=?',[hashSessionToken(token),usuario.id_usuario,verifiedHash]);
+        if(!created.affectedRows) return res.status(401).json({ok:false,mensaje:'Credenciales modificadas. Inicia sesión nuevamente.'});
+        res.cookie(cookieName,token,{...cookieOptions,maxAge:SESSION_MS});
         res.json({
-            token,
             ok: true,
             mensaje: 'Inicio de sesión exitoso',
             usuario
@@ -432,19 +495,19 @@ app.post('/api/login', async (req, res) => {
 
 app.get('/api/dashboard', async (req, res) => {
     try {
-        const [[clientes]] = await pool.query(
+        const [[clientes]] = await sql(pool,
             'SELECT COUNT(*) AS total FROM clientes'
         );
 
-        const [[empleados]] = await pool.query(
+        const [[empleados]] = await sql(pool,
             'SELECT COUNT(*) AS total FROM empleados'
         );
 
-        const [[citas]] = await pool.query(
+        const [[citas]] = await sql(pool,
             'SELECT COUNT(*) AS total FROM citas'
         );
 
-        const [[ventas]] = await pool.query(
+        const [[ventas]] = await sql(pool,
             'SELECT COALESCE(SUM(total), 0) AS total FROM ventas'
         );
 
@@ -467,7 +530,7 @@ app.get('/api/dashboard', async (req, res) => {
 
 app.get('/api/productos', async (req, res) => {
     try {
-        const [productos] = await pool.query(`
+        const [productos] = await sql(pool,`
             SELECT
                 id_producto,
                 codigo,
@@ -512,7 +575,7 @@ app.post('/api/productos', async (req, res) => {
     }
 
     try {
-        const [existente] = await pool.query(
+        const [existente] = await sql(pool,
             'SELECT id_producto FROM productos WHERE codigo = ?',
             [codigo]
         );
@@ -524,7 +587,7 @@ app.post('/api/productos', async (req, res) => {
             });
         }
 
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             INSERT INTO productos
             (codigo, nombre, descripcion, precio, stock)
             VALUES (?, ?, ?, ?, ?)
@@ -571,7 +634,7 @@ app.put('/api/productos/:id', async (req, res) => {
     }
 
     try {
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             UPDATE productos
             SET codigo = ?,
                 nombre = ?,
@@ -595,7 +658,7 @@ app.put('/api/productos/:id', async (req, res) => {
             });
         }
 
-        await pool.query(`
+        await sql(pool,`
             UPDATE inventario
             SET cantidad = ?
             WHERE id_producto = ?
@@ -615,7 +678,7 @@ app.delete('/api/productos/:id', async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [resultado] = await pool.query(
+        const [resultado] = await sql(pool,
             'DELETE FROM productos WHERE id_producto = ?',
             [id]
         );
@@ -643,7 +706,7 @@ app.delete('/api/productos/:id', async (req, res) => {
 
 app.get('/api/inventario', async (req, res) => {
     try {
-        const [inventario] = await pool.query(`
+        const [inventario] = await sql(pool,`
             SELECT
                 i.id_inventario,
                 i.id_producto,
@@ -684,7 +747,7 @@ app.post('/api/inventario', async (req, res) => {
     }
 
     try {
-        const [productos] = await pool.query(
+        const [productos] = await sql(pool,
             'SELECT id_producto FROM productos WHERE codigo = ?',
             [codigo]
         );
@@ -698,7 +761,7 @@ app.post('/api/inventario', async (req, res) => {
 
         const idProducto = productos[0].id_producto;
 
-        const [existente] = await pool.query(
+        const [existente] = await sql(pool,
             'SELECT id_inventario FROM inventario WHERE id_producto = ?',
             [idProducto]
         );
@@ -710,12 +773,12 @@ app.post('/api/inventario', async (req, res) => {
             });
         }
 
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             INSERT INTO inventario (id_producto, cantidad, ubicacion)
             VALUES (?, ?, ?)
         `, [idProducto, Number(cantidad), ubicacion || null]);
 
-        await pool.query(
+        await sql(pool,
             'UPDATE productos SET stock = ? WHERE id_producto = ?',
             [Number(cantidad), idProducto]
         );
@@ -744,7 +807,7 @@ app.put('/api/inventario/:id', async (req, res) => {
     }
 
     try {
-        const [productos] = await pool.query(
+        const [productos] = await sql(pool,
             'SELECT id_producto FROM productos WHERE codigo = ?',
             [codigo]
         );
@@ -758,7 +821,7 @@ app.put('/api/inventario/:id', async (req, res) => {
 
         const idProducto = productos[0].id_producto;
 
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             UPDATE inventario
             SET id_producto = ?,
                 cantidad = ?,
@@ -773,7 +836,7 @@ app.put('/api/inventario/:id', async (req, res) => {
             });
         }
 
-        await pool.query(
+        await sql(pool,
             'UPDATE productos SET stock = ? WHERE id_producto = ?',
             [Number(cantidad), idProducto]
         );
@@ -792,7 +855,7 @@ app.delete('/api/inventario/:id', async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [registro] = await pool.query(
+        const [registro] = await sql(pool,
             'SELECT id_producto FROM inventario WHERE id_inventario = ?',
             [id]
         );
@@ -806,12 +869,12 @@ app.delete('/api/inventario/:id', async (req, res) => {
 
         const idProducto = registro[0].id_producto;
 
-        await pool.query(
+        await sql(pool,
             'DELETE FROM inventario WHERE id_inventario = ?',
             [id]
         );
 
-        await pool.query(
+        await sql(pool,
             'UPDATE productos SET stock = 0 WHERE id_producto = ?',
             [idProducto]
         );
@@ -832,7 +895,7 @@ app.delete('/api/inventario/:id', async (req, res) => {
 
 app.get('/api/servicios', async (req, res) => {
     try {
-        const [servicios] = await pool.query(`
+        const [servicios] = await sql(pool,`
             SELECT
                 id_servicio,
                 codigo,
@@ -878,7 +941,7 @@ app.post('/api/servicios', async (req, res) => {
     }
 
     try {
-        const [existente] = await pool.query(
+        const [existente] = await sql(pool,
             'SELECT id_servicio FROM servicios WHERE codigo = ?',
             [codigo]
         );
@@ -890,7 +953,7 @@ app.post('/api/servicios', async (req, res) => {
             });
         }
 
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             INSERT INTO servicios
             (codigo, nombre, descripcion, precio, duracion_minutos)
             VALUES (?, ?, ?, ?, ?)
@@ -938,7 +1001,7 @@ app.put('/api/servicios/:id', async (req, res) => {
     }
 
     try {
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             UPDATE servicios
             SET codigo = ?,
                 nombre = ?,
@@ -976,7 +1039,7 @@ app.delete('/api/servicios/:id', async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [resultado] = await pool.query(
+        const [resultado] = await sql(pool,
             'DELETE FROM servicios WHERE id_servicio = ?',
             [id]
         );
@@ -1004,7 +1067,7 @@ app.delete('/api/servicios/:id', async (req, res) => {
 
 app.get('/api/clientes', async (req, res) => {
     try {
-        const [clientes] = await pool.query(`
+        const [clientes] = await sql(pool,`
             SELECT
                 c.id_cliente,
                 c.documento,
@@ -1062,7 +1125,7 @@ app.post('/api/clientes-empresa', async (req, res) => {
     try {
         await conexion.beginTransaction();
 
-        const [usuarios] = await conexion.query(
+        const [usuarios] = await sql(conexion,
             'SELECT id FROM usuarios WHERE correo = ?',
             [correo]
         );
@@ -1078,7 +1141,7 @@ app.post('/api/clientes-empresa', async (req, res) => {
 
         const idUsuario = usuarios[0].id;
 
-        const [clienteExistente] = await conexion.query(
+        const [clienteExistente] = await sql(conexion,
             'SELECT id_cliente FROM clientes WHERE id_usuario = ?',
             [idUsuario]
         );
@@ -1092,7 +1155,7 @@ app.post('/api/clientes-empresa', async (req, res) => {
             });
         }
 
-        const [documentoExistente] = await conexion.query(
+        const [documentoExistente] = await sql(conexion,
             'SELECT id_cliente FROM clientes WHERE documento = ?',
             [documento]
         );
@@ -1106,7 +1169,7 @@ app.post('/api/clientes-empresa', async (req, res) => {
             });
         }
 
-        await conexion.query(`
+        await sql(conexion,`
             UPDATE usuarios
             SET nombre = ?,
                 apellido = ?,
@@ -1116,7 +1179,7 @@ app.post('/api/clientes-empresa', async (req, res) => {
             WHERE id = ?
         `, [nombre, apellido, telefono, cabello, idUsuario]);
 
-        const [resultado] = await conexion.query(`
+        const [resultado] = await sql(conexion,`
             INSERT INTO clientes (documento, id_usuario)
             VALUES (?, ?)
         `, [documento, idUsuario]);
@@ -1169,7 +1232,7 @@ app.put('/api/clientes/:id', async (req, res) => {
     try {
         await conexion.beginTransaction();
 
-        const [clientes] = await conexion.query(`
+        const [clientes] = await sql(conexion,`
             SELECT id_usuario
             FROM clientes
             WHERE id_cliente = ?
@@ -1186,7 +1249,7 @@ app.put('/api/clientes/:id', async (req, res) => {
 
         const idUsuario = clientes[0].id_usuario;
 
-        const [correoExistente] = await conexion.query(
+        const [correoExistente] = await sql(conexion,
             'SELECT id FROM usuarios WHERE correo = ? AND id <> ?',
             [correo, idUsuario]
         );
@@ -1200,7 +1263,7 @@ app.put('/api/clientes/:id', async (req, res) => {
             });
         }
 
-        await conexion.query(`
+        await sql(conexion,`
             UPDATE usuarios
             SET nombre = ?,
                 apellido = ?,
@@ -1212,12 +1275,14 @@ app.put('/api/clientes/:id', async (req, res) => {
             nombre, apellido, telefono, correo, cabello, idUsuario
         ]);
 
-        await conexion.query(`
+        await sql(conexion,`
             UPDATE clientes
             SET documento = ?
             WHERE id_cliente = ?
         `, [documento, id]);
 
+        await sql(conexion,'DELETE FROM sesiones_glow WHERE id_usuario=?',[idUsuario]);
+        await sql(conexion,'DELETE FROM password_reset_glow WHERE id_usuario=?',[idUsuario]);
         await conexion.commit();
 
         res.json({
@@ -1237,7 +1302,7 @@ app.delete('/api/clientes/:id', async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [resultado] = await pool.query(
+        const [resultado] = await sql(pool,
             'DELETE FROM clientes WHERE id_cliente = ?',
             [id]
         );
@@ -1265,7 +1330,7 @@ app.delete('/api/clientes/:id', async (req, res) => {
 
 app.get('/api/empleados', async (req, res) => {
     try {
-        const [empleados] = await pool.query(`
+        const [empleados] = await sql(pool,`
             SELECT
                 id_empleado,
                 documento,
@@ -1307,7 +1372,7 @@ app.post('/api/empleados', async (req, res) => {
 
     try {
         if (documento) {
-            const [documentoExistente] = await pool.query(
+            const [documentoExistente] = await sql(pool,
                 'SELECT id_empleado FROM empleados WHERE documento = ?',
                 [documento]
             );
@@ -1321,7 +1386,7 @@ app.post('/api/empleados', async (req, res) => {
         }
 
         if (correo) {
-            const [correoExistente] = await pool.query(
+            const [correoExistente] = await sql(pool,
                 'SELECT id_empleado FROM empleados WHERE correo = ?',
                 [correo]
             );
@@ -1334,7 +1399,7 @@ app.post('/api/empleados', async (req, res) => {
             }
         }
 
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             INSERT INTO empleados
             (documento, nombre, apellido, correo, telefono, cargo)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -1378,7 +1443,7 @@ app.put('/api/empleados/:id', async (req, res) => {
     }
 
     try {
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             UPDATE empleados
             SET documento = ?,
                 nombre = ?,
@@ -1418,7 +1483,7 @@ app.delete('/api/empleados/:id', async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [resultado] = await pool.query(
+        const [resultado] = await sql(pool,
             'DELETE FROM empleados WHERE id_empleado = ?',
             [id]
         );
@@ -1448,7 +1513,7 @@ app.get('/api/citas/cliente/:id', async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [citas] = await pool.query(`
+        const [citas] = await sql(pool,`
             SELECT
                 c.id_cita,
                 c.id_cliente,
@@ -1478,7 +1543,7 @@ app.get('/api/citas/cliente/:id', async (req, res) => {
 
 app.get('/api/citas', async (req, res) => {
     try {
-        const [citas] = await pool.query(`
+        const [citas] = await sql(pool,`
             SELECT
                 c.id_cita,
                 c.id_cliente,
@@ -1519,10 +1584,10 @@ app.post('/api/citas', async (req, res) => {
         estado
     } = req.body;
 
-    if (!fecha || !hora) {
+    if (!fechaValida(fecha) || !horaValida(hora) || (!admin(req.usuario) && fecha+'T'+hora.slice(0,5)<=fechaHoraBogota()) || (!id_servicio && !servicio)) {
         return res.status(400).json({
             ok: false,
-            mensaje: 'La fecha y la hora son obligatorias'
+            mensaje: 'Selecciona un servicio y una fecha y hora válidas; la cita de cliente debe ser futura.'
         });
     }
 
@@ -1531,7 +1596,7 @@ app.post('/api/citas', async (req, res) => {
         let idServicio = id_servicio;
 
         if (!idCliente && cliente) {
-            const [clientes] = await pool.query(`
+            const [clientes] = await sql(pool,`
                 SELECT c.id_cliente
                 FROM clientes c
                 INNER JOIN usuarios u ON c.id_usuario = u.id
@@ -1557,7 +1622,7 @@ app.post('/api/citas', async (req, res) => {
         }
 
         if (!idServicio && servicio) {
-            const [servicios] = await pool.query(
+            const [servicios] = await sql(pool,
                 'SELECT id_servicio FROM servicios WHERE nombre = ? LIMIT 1',
                 [servicio]
             );
@@ -1572,7 +1637,7 @@ app.post('/api/citas', async (req, res) => {
             idServicio = servicios[0].id_servicio;
         }
 
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             INSERT INTO citas
             (id_cliente, id_servicio, fecha, hora, estado)
             VALUES (?, ?, ?, ?, ?)
@@ -1608,10 +1673,10 @@ app.put('/api/citas/:id', async (req, res) => {
         estado
     } = req.body;
 
-    if (!fecha || !hora) {
+    if (!fechaValida(fecha) || !horaValida(hora)) {
         return res.status(400).json({
             ok: false,
-            mensaje: 'La fecha y la hora son obligatorias'
+            mensaje: 'La fecha y la hora deben ser válidas'
         });
     }
 
@@ -1620,7 +1685,7 @@ app.put('/api/citas/:id', async (req, res) => {
         let idServicio = id_servicio;
 
         if (!idCliente && cliente) {
-            const [clientes] = await pool.query(`
+            const [clientes] = await sql(pool,`
                 SELECT c.id_cliente
                 FROM clientes c
                 INNER JOIN usuarios u ON c.id_usuario = u.id
@@ -1639,7 +1704,7 @@ app.put('/api/citas/:id', async (req, res) => {
         }
 
         if (!idServicio && servicio) {
-            const [servicios] = await pool.query(
+            const [servicios] = await sql(pool,
                 'SELECT id_servicio FROM servicios WHERE nombre = ? LIMIT 1',
                 [servicio]
             );
@@ -1661,7 +1726,7 @@ app.put('/api/citas/:id', async (req, res) => {
             });
         }
 
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             UPDATE citas
             SET id_cliente = ?,
                 id_servicio = ?,
@@ -1700,7 +1765,7 @@ app.delete('/api/citas/:id', async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [resultado] = await pool.query(
+        const [resultado] = await sql(pool,
             `UPDATE citas
              SET estado = 'Cancelada'
              WHERE id_cita = ? AND (? = 1 OR id_cliente = ?)`,
@@ -1730,7 +1795,7 @@ app.delete('/api/citas/:id', async (req, res) => {
 
 app.get('/api/proveedores', async (req, res) => {
     try {
-        const [proveedores] = await pool.query(`
+        const [proveedores] = await sql(pool,`
             SELECT
                 id_proveedor,
                 nombre,
@@ -1771,7 +1836,7 @@ app.post('/api/proveedores', async (req, res) => {
     }
 
     try {
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             INSERT INTO proveedores
             (nombre, contacto, telefono, correo)
             VALUES (?, ?, ?, ?)
@@ -1814,7 +1879,7 @@ app.put('/api/proveedores/:id', async (req, res) => {
     }
 
     try {
-        const [resultado] = await pool.query(`
+        const [resultado] = await sql(pool,`
             UPDATE proveedores
             SET nombre = ?,
                 contacto = ?,
@@ -1850,7 +1915,7 @@ app.delete('/api/proveedores/:id', async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [resultado] = await pool.query(
+        const [resultado] = await sql(pool,
             'DELETE FROM proveedores WHERE id_proveedor = ?',
             [id]
         );
@@ -1878,7 +1943,7 @@ app.delete('/api/proveedores/:id', async (req, res) => {
 
 app.get('/api/compras', async (req, res) => {
     try {
-        const [compras] = await pool.query(`
+        const [compras] = await sql(pool,`
             SELECT
                 c.id_compra,
                 c.fecha,
@@ -1938,7 +2003,7 @@ app.post('/api/compras', async (req, res) => {
     try {
         await conexion.beginTransaction();
 
-        const [productos] = await conexion.query(
+        const [productos] = await sql(conexion,
             'SELECT id_producto FROM productos WHERE id_producto = ?',
             [id_producto]
         );
@@ -1955,7 +2020,7 @@ app.post('/api/compras', async (req, res) => {
         const subtotal = Number(cantidad) * Number(precio_unitario);
         const fechaCompra = fecha || new Date().toISOString().slice(0, 10);
 
-        const [compra] = await conexion.query(`
+        const [compra] = await sql(conexion,`
             INSERT INTO compras (id_proveedor, fecha, total)
             VALUES (?, ?, ?)
         `, [
@@ -1964,7 +2029,7 @@ app.post('/api/compras', async (req, res) => {
             subtotal
         ]);
 
-        await conexion.query(`
+        await sql(conexion,`
             INSERT INTO detalle_compras
             (id_compra, id_producto, cantidad, precio_unitario)
             VALUES (?, ?, ?, ?)
@@ -1975,25 +2040,25 @@ app.post('/api/compras', async (req, res) => {
             Number(precio_unitario)
         ]);
 
-        await conexion.query(`
+        await sql(conexion,`
             UPDATE productos
             SET stock = stock + ?
             WHERE id_producto = ?
         `, [Number(cantidad), id_producto]);
 
-        const [inventario] = await conexion.query(
+        const [inventario] = await sql(conexion,
             'SELECT id_inventario FROM inventario WHERE id_producto = ?',
             [id_producto]
         );
 
         if (inventario.length > 0) {
-            await conexion.query(`
+            await sql(conexion,`
                 UPDATE inventario
                 SET cantidad = cantidad + ?
                 WHERE id_producto = ?
             `, [Number(cantidad), id_producto]);
         } else {
-            await conexion.query(`
+            await sql(conexion,`
                 INSERT INTO inventario (id_producto, cantidad)
                 VALUES (?, ?)
             `, [id_producto, Number(cantidad)]);
@@ -2027,7 +2092,7 @@ app.post('/api/compras', async (req, res) => {
 // Consultar todas las ventas
 app.get('/api/ventas', async (req, res) => {
     try {
-        const [ventas] = await pool.query(`
+        const [ventas] = await sql(pool,`
             SELECT
                 v.id_venta,
                 v.fecha,
@@ -2062,7 +2127,7 @@ app.get('/api/ventas/cliente/:id', async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [compras] = await pool.query(`
+        const [compras] = await sql(pool,`
             SELECT
                 v.id_venta,
                 DATE_FORMAT(v.fecha, '%Y-%m-%d') AS fecha,
@@ -2097,7 +2162,7 @@ app.get('/api/ventas/cliente/:id', async (req, res) => {
 app.post('/api/ventas', async (req, res) => {
     const { id_usuario, id_cliente, productos } = req.body;
 
-    if (!Array.isArray(productos) || productos.length === 0) {
+    if (!Array.isArray(productos) || productos.length === 0 || productos.length > 100) {
         return res.status(400).json({
             ok: false,
             mensaje: 'El carrito está vacío'
@@ -2113,7 +2178,7 @@ app.post('/api/ventas', async (req, res) => {
         let idCliente = id_cliente;
 
         if (!idCliente && id_usuario) {
-            const [clientes] = await conexion.query(
+            const [clientes] = await sql(conexion,
                 'SELECT id_cliente FROM clientes WHERE id_usuario = ?',
                 [id_usuario]
             );
@@ -2143,14 +2208,14 @@ app.post('/api/ventas', async (req, res) => {
         const cantidades = new Map();
 
         for (const item of productos) {
-            const idProducto = Number(item.id_producto);
-            const cantidad = Number(item.cantidad);
+            const idProducto = (typeof item.id_producto === "number" || typeof item.id_producto === "string") ? Number(item.id_producto) : NaN;
+            const cantidad = (typeof item.cantidad === "number" || typeof item.cantidad === "string") ? Number(item.cantidad) : NaN;
 
             if (
-                !Number.isInteger(idProducto) ||
+                !Number.isSafeInteger(idProducto) ||
                 idProducto <= 0 ||
-                !Number.isInteger(cantidad) ||
-                cantidad <= 0
+                !Number.isSafeInteger(cantidad) ||
+                cantidad <= 0 || cantidad > 1000
             ) {
                 await conexion.rollback();
 
@@ -2164,6 +2229,10 @@ app.post('/api/ventas', async (req, res) => {
                 idProducto,
                 (cantidades.get(idProducto) || 0) + cantidad
             );
+            if (cantidades.get(idProducto) > 1000) {
+                await conexion.rollback();
+                return res.status(400).json({ok:false,mensaje:'Cantidad de producto fuera del límite'});
+            }
         }
 
         let total = 0;
@@ -2171,7 +2240,7 @@ app.post('/api/ventas', async (req, res) => {
 
         // Consultar precios y comprobar existencias directamente en MySQL
         for (const [idProducto, cantidad] of cantidades) {
-            const [productosEncontrados] = await conexion.query(`
+            const [productosEncontrados] = await sql(conexion,`
                 SELECT id_producto, nombre, precio, stock
                 FROM productos
                 WHERE id_producto = ?
@@ -2212,14 +2281,14 @@ app.post('/api/ventas', async (req, res) => {
         }
 
         // Crear el registro principal de la venta
-        const [venta] = await conexion.query(`
+        const [venta] = await sql(conexion,`
             INSERT INTO ventas (id_cliente, fecha, total)
             VALUES (?, CURDATE(), ?)
         `, [idCliente, total]);
 
         // Guardar cada producto y descontar su inventario
         for (const detalle of detalles) {
-            await conexion.query(`
+            await sql(conexion,`
                 INSERT INTO detalle_ventas
                 (id_venta, id_producto, cantidad, precio_unitario)
                 VALUES (?, ?, ?, ?)
@@ -2230,7 +2299,7 @@ app.post('/api/ventas', async (req, res) => {
                 detalle.precio
             ]);
 
-            await conexion.query(`
+            await sql(conexion,`
                 UPDATE productos
                 SET stock = stock - ?
                 WHERE id_producto = ?
@@ -2239,7 +2308,7 @@ app.post('/api/ventas', async (req, res) => {
                 detalle.id_producto
             ]);
 
-            await conexion.query(`
+            await sql(conexion,`
                 UPDATE inventario
                 SET cantidad = GREATEST(cantidad - ?, 0)
                 WHERE id_producto = ?
@@ -2270,7 +2339,7 @@ app.post('/api/ventas', async (req, res) => {
 // INICIAR SERVIDOR
 // ======================================
 
-app.use((err,req,res,next)=>{ if(res.headersSent) return next(err); return errorServidor(res,'No se pudo procesar la solicitud',err); });
+app.use((err,req,res,next)=>{ if(res.headersSent) return next(err); if(err.type==='entity.too.large') return res.status(413).json({ok:false,mensaje:'Solicitud demasiado grande'}); if(err.type==='entity.parse.failed') return res.status(400).json({ok:false,mensaje:'JSON inválido'}); return errorServidor(res,'No se pudo procesar la solicitud',err); });
 const PORT = process.env.PORT || 3000;
 
 if (require.main === module) app.listen(PORT, '0.0.0.0', () => {

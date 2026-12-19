@@ -1,0 +1,35 @@
+digraph G {
+ graph [rankdir=LR, bgcolor="white", pad=0.2, nodesep=0.31, ranksep=0.7, fontname="DejaVu Sans", fontsize=13, splines=polyline];
+ node [shape=record,style="rounded,filled",fontname="DejaVu Sans",fontsize=11,fillcolor="#fff6f1",color="#c59488",fontcolor="#42332f",margin="0.09,0.06"];
+ edge [color="#705349",fontcolor="#705349",fontname="DejaVu Sans",fontsize=9,arrowsize=.7];
+ usuarios [label="{USUARIOS|PK id\lUQ correo\lnombre / apellido\lpassword (hash)\lrol\l}"];
+ clientes [label="{CLIENTES|PK id_cliente\lUQ FK id_usuario\lUQ documento\l}"];
+ sesiones_glow [label="{SESIONES_GLOW|PK token_hash\lFK id_usuario\lexpira\l}",fillcolor="#e9f4ed",color="#91b59f"];
+ password_reset_glow [label="{PASSWORD_RESET_GLOW|PK FK id_usuario\lUQ token_hash\lcorreo_hash / expira\l}",fillcolor="#e9f4ed",color="#91b59f"];
+ autorizaciones_datos [label="{AUTORIZACIONES_DATOS|PK id_autorizacion\lFK id_usuario\lversion / fecha\l}",fillcolor="#e9f4ed",color="#91b59f"];
+ citas [label="{CITAS|PK id_cita\lFK id_cliente\lFK id_servicio\lfecha / hora / estado\l}"];
+ servicios [label="{SERVICIOS|PK id_servicio\lUQ codigo\lnombre / precio\lduracion_minutos\l}"];
+ ventas [label="{VENTAS|PK id_venta\lFK id_cliente\lfecha / total\l}"];
+ detalle_ventas [label="{DETALLE_VENTAS|PK id_detalle_venta\lFK id_venta\lFK id_producto\lcantidad / precio_unitario\l}"];
+ productos [label="{PRODUCTOS|PK id_producto\lUQ codigo\lnombre / precio / stock\l}"];
+ inventario [label="{INVENTARIO|PK id_inventario\lUQ FK id_producto\lcantidad / ubicacion\l}"];
+ compras [label="{COMPRAS|PK id_compra\lFK id_proveedor\lfecha / total\l}"];
+ detalle_compras [label="{DETALLE_COMPRAS|PK id_detalle_compra\lFK id_compra\lFK id_producto\lcantidad / precio_unitario\l}"];
+ proveedores [label="{PROVEEDORES|PK id_proveedor\lnombre / contacto\ltelefono / correo\l}"];
+ empleados [label="{EMPLEADOS|PK id_empleado\lUQ documento / correo\lnombre / apellido / cargo\l}",fillcolor="#f5f2ed",color="#bfb6a8"];
+ usuarios -> clientes [label="1 : 0..1"];
+ usuarios -> sesiones_glow [label="1 : N"];
+ usuarios -> password_reset_glow [label="1 : 0..1"];
+ usuarios -> autorizaciones_datos [label="1 : N"];
+ clientes -> citas [label="1 : N"];
+ servicios -> citas [label="1 : N"];
+ clientes -> ventas [label="1 : N"];
+ ventas -> detalle_ventas [label="1 : N"];
+ productos -> detalle_ventas [label="1 : N"];
+ productos -> inventario [label="1 : 0..1"];
+ proveedores -> compras [label="1 : N"];
+ compras -> detalle_compras [label="1 : N"];
+ productos -> detalle_compras [label="1 : N"];
+ {rank=same; sesiones_glow; password_reset_glow; autorizaciones_datos;}
+ {rank=same; servicios; clientes; empleados;}
+}

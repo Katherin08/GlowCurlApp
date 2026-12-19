@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="../../css/style.css">
 
     <link rel="stylesheet" href="../../css/loginCliente.css">
+    <link rel="stylesheet" href="../../css/cookies.css">
 </head>
 
 <body>
@@ -26,14 +27,14 @@
     <main class="login-container">
         <div class="login-box">
 
-            <img src="../../img/logo.png" alt="Logo Glow Curl" class="login-logo-img" onerror="this.src='../../img/logo.png'; this.onerror=null;">
+            <img src="../../img/logo.png" alt="Logo Glow Curl" class="login-logo-img">
 
             <h1>Glow Curl</h1>
 
             <p>Nos alegra tenerte de vuelta. ✨</p>
             <p>Inicia sesión para continuar con tu cuidado capilar.</p>
 
-            <form onsubmit="ingresarCliente(); return false;">
+            <form data-glow-submit="login">
 
                 <input
                     type="email"
@@ -55,19 +56,20 @@
                     <input
                         type="checkbox"
                         id="mostrarPassword"
-                        onchange="mostrarPasswordCliente()"
+                        data-glow-change="password"
                     >
                     <label for="mostrarPassword">Mostrar contraseña</label>
                 </div>
 
                 <button type="submit">Iniciar sesión</button>
 
-                <button type="button" onclick="limpiarCliente()">
+                <button type="button" data-glow-click="limpiar">
                     Borrar
                 </button>
 
             </form>
 
+            <p class="registro-link"><a href="recuperar.html">¿Olvidaste tu contraseña?</a></p>
             <p class="registro-link">
                 ¿Todavía no tienes una cuenta?
                 <a href="registroCliente.html">Crear cuenta</a>
@@ -78,5 +80,6 @@
 
     <script src="../../js/clientes.js"></script>
 
+    <script src="../../js/ui-security.js"></script>
 </body>
 </html>

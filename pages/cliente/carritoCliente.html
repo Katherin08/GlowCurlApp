@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="../../css/style.css">
 
     <link rel="stylesheet" href="../../css/carritoCliente.css">
+    <link rel="stylesheet" href="../../css/cookies.css">
 </head>
 
 <body>
@@ -20,17 +21,17 @@
     <button
         class="menu-toggle"
         type="button"
-        onclick="toggleMenu()"
+        data-glow-click="menu"
         aria-label="Abrir menú"
         aria-controls="sidebar">
         ☰
     </button>
 
-    <div class="overlay" onclick="cerrarMenu()"></div>
+    <div class="overlay" data-glow-click="cerrarMenu"></div>
 
     <nav class="sidebar" id="sidebar">
         <div class="sidebar-header">
-            <img src="../../img/logo.png" alt="Logo Glow Curl" class="sidebar-logo-img" onerror="this.src='../../img/logo.png'; this.onerror=null;">
+            <img src="../../img/logo.png" alt="Logo Glow Curl" class="sidebar-logo-img">
             <div class="sidebar-logo-texto">Glow <span>Curl</span></div>
         </div>
 
@@ -54,7 +55,7 @@
 </li>
 
 <li id="opcionCerrarSesion">
-    <a href="#" onclick="cerrarSesion(); return false;">Cerrar sesión</a>
+    <a href="#" data-glow-click="logout">Cerrar sesión</a>
 </li>
 
         </ul>
@@ -64,7 +65,7 @@
 
         <header class="encabezado">
             <div class="encabezado-titulo-box" style="display: flex; align-items: center; gap: 15px;">
-                <img src="../../img/logo.png" alt="Logo Glow Curl Spa" class="encabezado-logo" onerror="this.src='../../img/logo.png'; this.onerror=null;">
+                <img src="../../img/logo.png" alt="Logo Glow Curl Spa" class="encabezado-logo">
                 <h1>Mi carrito</h1>
             </div>
 
@@ -112,14 +113,14 @@
                 <button
                     type="button"
                     class="boton boton-secundario"
-                    onclick="vaciarCarrito()">
+                    data-glow-click="vaciar">
                     🗑️ Vaciar carrito
                 </button>
 
                 <button
                     type="button"
                     class="boton boton-principal"
-                    onclick="finalizarCompra()">
+                    data-glow-click="comprar">
                     🛍️ Finalizar compra
                 </button>
             </div>
@@ -134,5 +135,6 @@
     <script src="../../js/menu.js"></script>
     <script src="../../js/clientes.js"></script>
 
+    <script src="../../js/ui-security.js"></script>
 </body>
 </html>

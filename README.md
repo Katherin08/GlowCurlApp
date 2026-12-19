@@ -1,51 +1,55 @@
-# Glow Curl App – Tu cabello, tu esencia
+# Glow Curl App | Entrega final académica ADSO
 
-Aplicación web académica del programa Análisis y Desarrollo de Software del SENA, orientada al cuidado del cabello ondulado, rizado y afro. Permite explorar productos y servicios, registrar clientes, gestionar perfiles, carrito, citas e historial de compras.
+Aplicación web para cuidado del cabello ondulado, rizado y afro. Catálogo, citas, pedidos de demostración, historial y perfiles de clientes. Proyecto formativo del SENA.
 
-## Arquitectura
+## Inicio rápido con MySQL real
+1. Instala Node.js 22+ y MySQL 8.0+.
+2. Crea una base de datos **vacía** de demostración (por ejemplo, glowcurl_demo). Selecciónala e importa `database/01-esquema.sql` y `database/02-datos-demo.sql`. **No importes el esquema nuevo sobre una BD existente.**
+3. Copia `.env.example` como `.env`. Configura DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME y ALLOWED_ORIGINS. Mantén estos valores privados.
+4. Ejecuta:
+   ```bash
+   npm ci
+   npm run verify:db
+   npm test
+   npm run build
+   npm start
+   ```
+5. Abre http://localhost:3000 y registra una cuenta de prueba. Las nuevas contraseñas requieren 15 caracteres.
+6. La recuperación de contraseña real requiere configurar `APP_PUBLIC_URL` (origen exacto), `RESEND_API_KEY` y `MAIL_FROM` (dominio remitente verificado). Sin configuración, la interfaz informa que no está habilitada. La API usa HTTPS y no requiere SMTP.
 
-- Frontend: HTML5, CSS3 y JavaScript. Netlify publica exclusivamente `dist/`.
-- Backend: Node.js (se recomienda Node 22 LTS), Express y API REST. Render aloja el servidor.
-- Persistencia: MySQL mediante `mysql2`; Railway en la configuración original. LocalStorage se conserva para el carrito; la sesión del navegador usa sessionStorage.
-- Seguridad: hash de contraseñas con scrypt y sal aleatoria; sesiones opacas de 8 horas con huella SHA-256 almacenada en MySQL; autorización por rol y propietario en el servidor. Los roles administrativos permitidos son explícitamente `admin` y `administrador`; confirmar los roles reales de la BD antes de habilitar otros. El cierre de sesión elimina el token en el servidor cuando la solicitud llega correctamente.
+## Base de datos existente
+Respalda primero. Revisa tipos, claves únicas y relaciones del esquema actual. Si aún no ejecutaste la migración de seguridad, verifica la columna usuarios.password (mínimo 104 caracteres) y ejecuta `npm run migrate:security` **solo sobre una BD de pruebas y cuando corresponda**. No migres hashes ajenos al formato scrypt sin un procedimiento específico. Después, `npm run migrate:final` crea las tablas de recuperación y autorización por separado, sin destruir tablas existentes. `npm run verify:db` consulta columnas requeridas; no certifica restricciones ni la integración. No se inventan autorizaciones históricas. Para las cuentas existentes, revisar y documentar la autorización correspondiente.
 
-## Estructura
+## Arquitectura y despliegue
+- Node.js/Express, mysql2 y dotenv. Interfaz HTML/CSS/JavaScript; el frontend usa exclusivamente `/api` del mismo origen.
+- Netlify: build `npm run build`, publicación `dist`. `netlify.toml` configura proxy a la dirección conocida de Render y cabeceras.
+- Render: `npm ci --omit=dev`; `npm start`. Define NODE_ENV=production, DB_*, ALLOWED_ORIGINS, APP_PUBLIC_URL, RESEND_API_KEY y MAIL_FROM. Mantén TLS validado en MySQL remoto; usa DB_SSL_CA_FILE si la CA del proveedor lo requiere. No confíes ciegamente en X-Forwarded-For; valida topología antes de configurar TRUST_PROXY_HOPS.
+- Railway: usar un usuario MySQL con permisos mínimos. No publicar secrets, respaldos, `.env`, `node_modules`.
+- Desplegar backend/frontend juntos; confirmar proxy, cookie `__Host-glow_session`, Set-Cookie y Cache-Control, origen real y pruebas con MySQL/correo. No se modificaron servicios reales desde esta revisión.
 
-- `index.html`, `pages/auth/`, `pages/cliente/`: interfaces.
-- `css/style.css` y archivos CSS por página: estilos comunes y específicos, en el orden original.
-- `js/clientes.js`, `js/menu.js`: lógica de interfaz, navegación y API.
-- `server.js`: servidor y rutas.
-- `backend/db.js`, `backend/security.js`: conexión y funciones de seguridad.
-- `backend/migrate-security.js`: migración de contraseñas y creación de tabla de sesiones.
-- `js/pruebas.test.js`: pruebas unitarias originales de Jest.
-- `tests/`: comprobaciones nuevas de seguridad y API simulada.
-- `scripts/build-public.js`, `netlify.toml`: publicación exclusiva del frontend.
-- `.env.example`: plantilla sin secretos. Nunca publicar el `.env` real.
+## Pruebas y documentos
+`npm test` ejecuta pruebas unitarias y de la API contra dobles de MySQL/correo, no contra Railway.
+`npm run test:security` ejecuta las pruebas de seguridad y recuperación.
+`npm audit` audita dependencias instaladas.
+`tests/browser_smoke.py` prueba la interfaz en Chromium y crea evidencias con datos ficticios. Requiere Python y Playwright, ver instrucciones dentro del archivo.
 
-## Preparación y prueba LOCAL (no producción)
+Para una demo local **sin persistencia**, corre `node tests/fixtures/serve-browser.cjs` y abre http://127.0.0.1:3033. Es un doble exclusivo de pruebas; nunca usarlo en producción ni presentarlo como prueba de MySQL real. No envía correos reales.
+- `docs/00-LEEME-ENTREGA.md`: guía de entrega.
+- `docs/`: manuales, reporte, modelo ER, matriz de requisitos, evidencias y guion de sustentación.
+- `database/`: esquema, catálogo de ejemplo y migración.
+- `backend/create-admin.js`: crea admin mediante ADMIN_EMAIL y ADMIN_PASSWORD privadas, `npm run create:admin`. Retira ADMIN_PASSWORD después. No incluye claves predeterminadas. Los endpoints administrativos se conservan; no se agregó panel administrativo independiente.
 
-1. Hacer copia del proyecto original y de la base de datos. Usar una base de pruebas con esquema equivalente y registros ficticios. No reutilizar las credenciales expuestas; rotarlas en el proveedor y actualizar el backend con los valores nuevos. Si hubo exposición de contraseñas de usuarios, gestionar su restablecimiento; convertirlas a hash no deshace la exposición.
-2. En la copia del proyecto, ejecutar `npm ci`. El archivo de bloqueo original se conserva porque las dependencias no cambian.
-3. Ejecutar `cp .env.example .env` y configurar en el editor los datos de **la base de pruebas**. No imprimirlos ni incluirlos en capturas. Verificar que MYSQLHOST, MYSQLDATABASE y MYSQLUSER sean los del entorno de pruebas, no producción. El servidor requiere una BD ya creada con el esquema original; este ZIP no contiene un volcado SQL ni datos reales.
-4. Confirmar que `usuarios.password` permite al menos 104 caracteres. Si no, revisar el esquema y ampliar a `VARCHAR(255)` conservando su nulabilidad y restricciones, con copia de seguridad. El script no cambia el tipo de columna automáticamente.
-5. Con el backend anterior detenido en el entorno de pruebas, ejecutar `npm run migrate:security`. Crea `sesiones_glow`, convierte las contraseñas de texto plano a scrypt, conserva las que ya están en el formato propio e invalida las sesiones previas. Si encuentra bcrypt u otros datos inesperados, revisar el formato antes de migrar; no ejecutar contra una base con hashes de otro algoritmo sin adaptar la migración. La tabla se crea antes de la transacción (DDL de MySQL); si falla, podría quedar la tabla creada, aunque los cambios de contraseña se revierten en tablas transaccionales. No usar el backend anterior con contraseñas ya migradas.
-6. Ejecutar `npm test`, `npm run test:security` y `npm run build`. El test de API usa una BD simulada, no Railway. Ejecutar `npm start` y abrir `http://localhost:3000`. Esta URL utiliza el backend local; otros puertos siguen utilizando la URL remota original. Probar registro, acceso válido/inválido, perfil, carrito, compra con datos ficticios, citas, cancelación, historial, cierre de sesión y diseño móvil.
-7. Comprobar que sin sesión la ruta `/api/usuarios` responde 401, que un cliente recibe 403 al acceder a datos ajenos y que las sesiones cerradas no se aceptan. El catálogo público debe seguir respondiendo 200. Las pruebas nuevas automatizan estos escenarios contra datos simulados; repetir con la BD de pruebas para comprobar la integración real.
+## Seguridad y alcance
+Sesiones opacas (solo hash en BD), cookie HttpOnly/Secure en producción/SameSite Strict; ocho horas, revocación de sesión. Contraseñas con scrypt y sal. CSRF por origen, encabezado y SameSite, política de contenido CSP, sentencias preparadas, validación de cuerpos y fechas, límites de solicitudes y trabajos de hash. Recuperación cliente: token aleatorio de un solo uso por veinte minutos, hash, vinculación al correo original, revocación de sesiones y aviso de cambio. Correo de recuperación de clientes no se modifica desde el perfil. Estado de citas y compras gestionados en servidor; precio y stock se consultan en MySQL durante la transacción.
 
-## Despliegue coordinado (solo después de aprobar pruebas)
+La política y términos son para una **demostración académica** con datos ficticios. Antes de uso comercial, identificar responsable/canal, verificar obligaciones, establecer retención, eliminación y atención de derechos. Sin pasarela de pagos ni verificación inicial de correo. Las citas son solicitudes pendientes, no una agenda de capacidad del personal. Los límites de IP/solicitudes viven en memoria (una instancia); para producción comercial considerar Redis, MFA administrativo, WAF, monitoreo, backups, gestión de incidentes y pruebas autorizadas adicionales. Ninguna revisión garantiza ausencia total de vulnerabilidades.
 
-- Preparar una ventana de mantenimiento y respaldo recuperable de producción. No ejecutar la migración en producción mientras la versión antigua atiende usuarios.
-- Revisar en Railway la vigencia del servicio, el tamaño de la columna de contraseñas y los roles administrativos existentes. Configurar las variables del backend de Render con los valores rotados y el origen Netlify permitido (`ALLOWED_ORIGINS`). Ejecutar la migración sobre la BD objetivo únicamente cuando corresponda y desplegar el backend y frontend juntos. Los usuarios deberán volver a iniciar sesión. No volver al backend anterior sin una estrategia de compatibilidad o restauración segura.
-- Render: comando de inicio `npm start`. Netlify: comando `npm run build`, directorio de publicación `dist` (el archivo netlify.toml ya lo configura). El frontend publicado usa la URL original de Render en `js/clientes.js`.
-- Repetir las verificaciones de integración y Lighthouse después del despliegue; comprobar que el repositorio y sitio no publican archivos privados. No subir `.env`, `node_modules`, `dist`, copias de BD ni archivos de evidencia con datos personales.
+No se entregan datos reales, credenciales, módulos antiguos inseguros ni evidencia personal; el ZIP original permanece intacto. Rotar credenciales expuestas en la copia anterior antes de publicar.
 
-## API
-
-Públicas: GET `/api/productos`, GET `/api/servicios`, POST `/api/clientes`, POST `/api/login`.
-Privadas: GET `/api/perfil`, PUT `/api/usuarios/:id` (propio), GET `/api/citas/cliente/:id` y `/api/ventas/cliente/:id` (propios), POST `/api/citas`, POST `/api/ventas`, DELETE `/api/citas/:id` (propia), POST `/api/logout`. Las demás rutas requieren rol administrativo permitido. Las operaciones privadas reciben el token mediante el encabezado Authorization Bearer. El servidor toma la identidad de la sesión, no del navegador.
-
-## Alcance y mejoras pendientes
-
-Las pruebas de Selenium y sus capturas de la versión antigua se excluyen de esta distribución para no confundirlas con evidencias actuales. Se mantienen los cuatro casos Jest originales. Los nuevos tests usan Node y una API con base simulada. Aún se requiere verificar el sistema con MySQL real de pruebas y repetir pruebas visuales; no se afirma que el sistema sea seguro para producción. Revisar protección contra intentos masivos de acceso, política de restablecimiento de contraseñas, gestión de sesiones y validación TLS del enlace MySQL (la configuración original desactiva la validación del certificado; ajustar con una CA válida del proveedor). Los tokens en sessionStorage siguen siendo accesibles a scripts del mismo origen; una evolución podría utilizar cookies HttpOnly con controles CSRF y arquitectura de mismo origen.
-
-Repositorio: https://github.com/Katherin08/GlowCurlApp
+## Referencias
+- OWASP Forgot Password Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html
+- OWASP Session Management Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html
+- Ley 1581 de 2012 (Colombia): https://sedeelectronica.sic.gov.co/sites/default/files/normatividad/Ley_1581_2012.pdf
+- Netlify proxy: https://docs.netlify.com/manage/routing/redirects/rewrites-proxies/
+- Render SMTP limitaciones: https://render.com/articles/can-i-send-email-over-smtp-from-render
+- Resend API: https://resend.com/docs/api-reference/emails/send-email
