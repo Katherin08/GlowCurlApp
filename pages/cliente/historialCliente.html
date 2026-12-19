@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="../../css/style.css">
 
     <link rel="stylesheet" href="../../css/historialCliente.css">
+    <link rel="stylesheet" href="../../css/cookies.css">
 </head>
 
 <body>
@@ -21,19 +22,19 @@
     <!-- Botón del menú -->
     <button class="menu-toggle"
             type="button"
-            onclick="toggleMenu()"
+            data-glow-click="menu"
             aria-label="Abrir menú"
             aria-controls="sidebar">
         ☰
     </button>
 
     <!-- Fondo del menú -->
-    <div class="overlay" onclick="cerrarMenu()"></div>
+    <div class="overlay" data-glow-click="cerrarMenu"></div>
 
     <!-- Menú lateral -->
     <nav class="sidebar" id="sidebar">
         <div class="sidebar-header">
-            <img src="../../img/logo.png" alt="Logo Glow Curl" class="sidebar-logo-img" onerror="this.src='../../img/logo.png'; this.onerror=null;">
+            <img src="../../img/logo.png" alt="Logo Glow Curl" class="sidebar-logo-img">
             <div class="sidebar-logo-texto">Glow <span>Curl</span></div>
         </div>
 
@@ -48,7 +49,7 @@
             <li><a href="comprasCliente.html">Mis compras</a></li>
             <li><a href="acercaCliente.html">Sobre nosotros</a></li>
             <li>
-                <a href="#" onclick="cerrarSesion(); return false;">
+                <a href="#" data-glow-click="logout">
                     Cerrar sesión
                 </a>
             </li>
@@ -60,7 +61,7 @@
 
         <header class="encabezado">
             <div class="encabezado-titulo-box">
-                <img src="../../img/logo.png" alt="Logo Glow Curl Spa" class="encabezado-logo" onerror="this.src='../../img/logo.png'; this.onerror=null;">
+                <img src="../../img/logo.png" alt="Logo Glow Curl Spa" class="encabezado-logo">
                 <h1>Historial de citas</h1>
             </div>
             <p>
@@ -118,86 +119,7 @@
     <script src="../../js/clientes.js"></script>
 
 
-<script>
-    document.addEventListener("DOMContentLoaded", async function () {
-        if (typeof getUsuario !== "function") {
-            console.error("No se encontró la función getUsuario.");
-            return;
-        }
-
-        const usuario = getUsuario();
-
-        if (!usuario) {
-            window.location.href = "../auth/loginCliente.html";
-            return;
-        }
-
-        const tabla = document.getElementById("listaHistorial");
-        const totalHistorial = document.getElementById("totalHistorial");
-        const totalCanceladas = document.getElementById("totalCanceladas");
-
-        try {
-            const resultado = await solicitar(
-                `/citas/cliente/${usuario.id_usuario}`
-            );
-
-            const citas = resultado.citas || [];
-
-            // Contar todas las citas registradas
-            totalHistorial.textContent = citas.length;
-
-            // Contar únicamente las citas canceladas
-            const canceladas = citas.filter(cita =>
-                String(cita.estado || "").trim().toLowerCase() === "cancelada"
-            );
-
-            totalCanceladas.textContent = canceladas.length;
-
-            // Mostrar las citas en la tabla
-            tabla.innerHTML = "";
-
-            if (citas.length === 0) {
-                tabla.innerHTML = `
-                    <tr>
-                        <td colspan="4" class="mensaje">
-                            No tienes citas registradas.
-                        </td>
-                    </tr>
-                `;
-                return;
-            }
-
-            citas.forEach(cita => {
-                const fila = document.createElement("tr");
-
-                const datos = [
-                    cita.servicio || "Servicio no disponible",
-                    String(cita.fecha || "").slice(0, 10),
-                    cita.hora || "",
-                    cita.estado || "Pendiente"
-                ];
-
-                datos.forEach(valor => {
-                    const celda = document.createElement("td");
-                    celda.textContent = valor;
-                    fila.appendChild(celda);
-                });
-
-                tabla.appendChild(fila);
-            });
-
-        } catch (error) {
-            console.error("Error al cargar el historial:", error);
-
-            tabla.innerHTML = `
-                <tr>
-                    <td colspan="4" class="mensaje">
-                        No se pudo cargar el historial.
-                    </td>
-                </tr>
-            `;
-        }
-    });
-</script>
+<script src="../../js/historialCliente.js"></script>
+    <script src="../../js/ui-security.js"></script>
 </body>
 </html>

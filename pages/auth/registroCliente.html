@@ -14,31 +14,33 @@
     <link rel="stylesheet" href="../../css/style.css">
 
     <link rel="stylesheet" href="../../css/registroCliente.css">
+    <link rel="stylesheet" href="../../css/cookies.css">
+<link rel="stylesheet" href="../../css/entrega.css">
 </head>
 
 <body>
     <main class="registro-box">
-        <img src="../../img/logo.png" alt="Logo Glow Curl" class="registro-logo-img" onerror="this.src='../../img/logo.png'; this.onerror=null;">
+        <img src="../../img/logo.png" alt="Logo Glow Curl" class="registro-logo-img">
 
         <h1>Crear cuenta</h1>
         <p class="descripcion">Únete a Glow Curl y descubre el cuidado de tu cabello. ✨</p>
 
-        <form onsubmit="registrarCliente(); return false;">
+        <form data-glow-submit="registro">
             <label for="nombre">Nombre</label>
             <input type="text" id="nombre" name="nombre"
-                   autocomplete="given-name" required>
+                   autocomplete="given-name" maxlength="120" required>
 
             <label for="apellido">Apellido</label>
             <input type="text" id="apellido" name="apellido"
-                   autocomplete="family-name" required>
+                   autocomplete="family-name" maxlength="120" required>
 
             <label for="correo">Correo electrónico</label>
             <input type="email" id="correo" name="correo"
-                   autocomplete="email" required>
+                   autocomplete="email" maxlength="254" required>
 
             <label for="telefono">Teléfono</label>
             <input type="tel" id="telefono" name="telefono"
-                   autocomplete="tel" required>
+                   autocomplete="tel" maxlength="30" required>
 
             <label for="cabello">Tipo de cabello</label>
             <select id="cabello" name="cabello" required>
@@ -48,14 +50,15 @@
                 <option value="afro">Afro</option>
             </select>
 
-            <label for="password">Contraseña</label>
+            <label for="password">Contraseña (mínimo 15 caracteres)</label>
             <input type="password" id="password" name="password"
-                   autocomplete="new-password" required>
+                   autocomplete="new-password" minlength="15" required>
 
             <label for="confirmar">Confirmar contraseña</label>
             <input type="password" id="confirmar" name="confirmar"
-                   autocomplete="new-password" required>
+                   autocomplete="new-password" minlength="15" required>
 
+            <div class="glow-consent"><input type="checkbox" id="aceptaPrivacidad" name="aceptaPrivacidad" required><label for="aceptaPrivacidad">He leído la <a href="../legal/privacidad.html" target="_blank" rel="noopener">política de privacidad</a> y los <a href="../legal/terminos.html" target="_blank" rel="noopener">términos de uso</a>. Autorizo el tratamiento de mis datos para gestionar mi cuenta, citas y compras.</label></div>
             <button type="submit">Registrarme</button>
         </form>
 
@@ -69,5 +72,6 @@
     </main>
 
     <script src="../../js/clientes.js"></script>
+    <script src="../../js/ui-security.js"></script>
 </body>
 </html>

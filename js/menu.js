@@ -81,27 +81,7 @@ function cargarConfiguracion() {
 
 // COMPROBAR SESIÓN
 function obtenerUsuarioSesion() {
-    try {
-        if (typeof getUsuario === "function") {
-            const usuario = getUsuario();
-
-            if (usuario && usuario.id_usuario) {
-                return usuario;
-            }
-        }
-
-        const guardado = sessionStorage.getItem("glow_token") && sessionStorage.getItem("usuarioActual");
-
-        if (!guardado) return null;
-
-        const usuario = JSON.parse(guardado);
-
-        return usuario && usuario.id_usuario ? usuario : null;
-
-    } catch (error) {
-        console.error("Error al comprobar sesión:", error);
-        return null;
-    }
+    return typeof getUsuario === "function" ? getUsuario() : null;
 }
 
 // MOSTRAR U OCULTAR OPCIONES
@@ -119,12 +99,14 @@ function actualizarMenuNavegacion() {
     if (login) login.style.display = tieneSesion ? "none" : "";
     if (registro) registro.style.display = tieneSesion ? "none" : "";
     if (cerrar) cerrar.style.display = tieneSesion ? "" : "none";
+    document.querySelectorAll('[data-glow-click="logout"]').forEach(link => { (link.closest("li")||link).style.display = tieneSesion ? "" : "none"; });
 }
 
 // El cierre de sesión se define en clientes.js y revoca el token en el servidor.
 
 // INICIALIZAR
-document.addEventListener("DOMContentLoaded", function () {
+document.addEventListener("DOMContentLoaded", async function () {
     cargarConfiguracion();
+    if (typeof sesionLista !== "undefined") await sesionLista;
     actualizarMenuNavegacion();
 });

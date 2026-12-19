@@ -1,0 +1,65 @@
+GlowCurlApp — verificación automatizada
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> glowcurlapp@1.0.0 test
+> node --test tests/*.test.cjs
+
+◇ injected env (0) from .env
+✔ API: acceso público, sesión, autorización por propietario y cierre de sesión (1539.302526ms)
+◇ injected env (0) from .env
+✔ Flujo cliente: consentimiento, registro, login, catálogo, compra, agenda y perfil (804.994101ms)
+✔ Cookie: solo acepta un token hexadecimal de 64 caracteres (1.31545ms)
+✔ Validación: no permite objetos SQL ni listas arbitrarias (0.74246ms)
+✔ Frontend: todos los scripts y manejadores HTML son compatibles con CSP estricta (5.010994ms)
+✔ Debe aceptar un nombre válido (1.55006ms)
+✔ Debe rechazar un campo vacío (0.25527ms)
+✔ Debe aceptar un correo válido (0.266444ms)
+✔ Debe rechazar un correo inválido (0.244633ms)
+✔ Recuperación: neutralidad, token con hash, consumo único, vencimiento e invalidación de sesiones (1047.797881ms)
+✔ Correo: URL fija permitida, envío por HTTPS sin contraseña ni token en logs (0.859961ms)
+✔ Contraseñas: hash distinto con sal, acepta correcta y rechaza incorrecta o texto plano (1231.01114ms)
+✔ Tokens aleatorios y huella irreversible (0.854507ms)
+✔ Cliente puede consultar y editar únicamente sus datos (0.338472ms)
+✔ Catálogo público, rutas administrativas privadas (0.104643ms)
+✔ Contraseña nueva requiere mínimo quince caracteres (0.124249ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1746.601878
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> glowcurlapp@1.0.0 test:security
+> node --test tests/security.test.cjs tests/api.test.cjs tests/http-security.test.cjs tests/reset.test.cjs
+
+◇ injected env (0) from .env
+✔ API: acceso público, sesión, autorización por propietario y cierre de sesión (1378.54848ms)
+✔ Cookie: solo acepta un token hexadecimal de 64 caracteres (0.864246ms)
+✔ Validación: no permite objetos SQL ni listas arbitrarias (0.442082ms)
+✔ Frontend: todos los scripts y manejadores HTML son compatibles con CSP estricta (1.822879ms)
+✔ Recuperación: neutralidad, token con hash, consumo único, vencimiento e invalidación de sesiones (922.371564ms)
+✔ Correo: URL fija permitida, envío por HTTPS sin contraseña ni token en logs (0.618424ms)
+✔ Contraseñas: hash distinto con sal, acepta correcta y rechaza incorrecta o texto plano (1120.032079ms)
+✔ Tokens aleatorios y huella irreversible (0.755479ms)
+✔ Cliente puede consultar y editar únicamente sus datos (0.335241ms)
+✔ Catálogo público, rutas administrativas privadas (0.098817ms)
+✔ Contraseña nueva requiere mínimo quince caracteres (0.121115ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1488.984688
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+found 0 vulnerabilities
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> glowcurlapp@1.0.0 build
+> node scripts/build-public.js
+
+Frontend listo en dist/; backend y archivos privados excluidos.

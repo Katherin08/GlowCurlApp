@@ -4,34 +4,36 @@
    Conexión con Node.js y MySQL
 ========================================== */
 
-const API = (["localhost", "127.0.0.1"].includes(location.hostname) && location.port === "3000")
-    ? location.origin + "/api" : "https://glowcurl-backend.onrender.com/api";
-const TOKEN_KEY = "glow_token";
-function limpiarSesion() {
-    sessionStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem("usuarioActual");
-    localStorage.removeItem("usuarioActual");
-}
-
-// ==========================================
-// SESIÓN
-// ==========================================
-
-function getUsuario() {
+const API = "/api";
+let usuarioActual = null;
+// Eliminar todas las credenciales de la versión anterior; la nueva sesión vive en una cookie HttpOnly.
+function borrarSesionAnterior() {
     try {
-        return sessionStorage.getItem(TOKEN_KEY) ? JSON.parse(sessionStorage.getItem("usuarioActual")) || null : null;
-    } catch {
-        return null;
-    }
+        sessionStorage.removeItem("glow_token");
+        sessionStorage.removeItem("usuarioActual");
+        localStorage.removeItem("glow_token");
+        localStorage.removeItem("usuarioActual");
+    } catch {}
 }
-
+borrarSesionAnterior();
+function limpiarSesion() {
+    usuarioActual = null;
+    borrarSesionAnterior();
+    if (typeof actualizarMenuNavegacion === "function") actualizarMenuNavegacion();
+}
+function getUsuario() { return usuarioActual; }
 function guardarSesion(usuario) {
-    sessionStorage.setItem("usuarioActual", JSON.stringify(usuario));
-    localStorage.removeItem("usuarioActual");
-}
-
-function correoUsuario(usuario) {
-    return String(usuario?.correo || "").trim().toLowerCase();
+    usuarioActual = usuario;
+    // Reubicar el carrito antiguo sin mantener el correo en la clave.
+    if (usuario?.id_usuario && usuario.correo) {
+        try {
+            const oldKey = "carrito_" + String(usuario.correo).trim().toLowerCase();
+            const newKey = "carrito_usuario_" + usuario.id_usuario;
+            const previous = localStorage.getItem(oldKey);
+            if (previous !== null && localStorage.getItem(newKey) === null) localStorage.setItem(newKey,previous);
+            localStorage.removeItem(oldKey);
+        } catch {}
+    }
 }
 
 function formatoPrecio(valor) {
@@ -43,12 +45,13 @@ function formatoPrecio(valor) {
 // ==========================================
 
 async function solicitar(ruta, opciones = {}) {
-    const token = sessionStorage.getItem(TOKEN_KEY);
     const respuesta = await fetch(API + ruta, {
         ...opciones,
+        credentials: "same-origin",
+        cache: "no-store",
         headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: "Bearer " + token } : {}),
+            "X-Glow-Request": "1",
             ...(opciones.headers || {})
         }
     });
@@ -68,6 +71,10 @@ async function solicitar(ruta, opciones = {}) {
 
     return datos;
 }
+
+// La identidad se obtiene del servidor al cargar cada página, nunca de almacenamiento local.
+const sesionLista = solicitar("/perfil").then(datos => guardarSesion(datos.usuario)).catch(() => limpiarSesion());
+window.addEventListener("pageshow", event => { if (event.persisted) window.location.reload(); });
 
 // ==========================================
 // PROTECCIÓN DE PÁGINAS
@@ -101,9 +108,13 @@ function protegerPaginaPrivada() {
 }
 
 async function cerrarSesion() {
-    try { if (sessionStorage.getItem(TOKEN_KEY)) await solicitar("/logout", {method:"POST"}); }
-    catch { alert("No se pudo confirmar el cierre en el servidor. La sesión local se cerrará."); }
-    finally { limpiarSesion(); window.location.href = "../auth/loginCliente.html"; }
+    try {
+        await solicitar("/logout", {method:"POST", body:"{}"});
+        limpiarSesion();
+        window.location.href = "../auth/loginCliente.html";
+    } catch {
+        alert("No se pudo cerrar la sesión en el servidor. Comprueba tu conexión e inténtalo de nuevo.");
+    }
 }
 
 // ==========================================
@@ -118,6 +129,7 @@ async function registrarCliente() {
     const cabello = document.getElementById("cabello")?.value.trim().toLowerCase();
     const password = document.getElementById("password")?.value;
     const confirmar = document.getElementById("confirmar")?.value;
+    const acepta_privacidad = document.getElementById("aceptaPrivacidad")?.checked === true;
 
     if (!nombre || !apellido || !correo || !telefono ||
         !cabello || !password || !confirmar) {
@@ -135,7 +147,8 @@ async function registrarCliente() {
         return;
     }
 
-    if (password.length < 8) { alert("La contraseña debe tener al menos 8 caracteres."); return; }
+    if (!acepta_privacidad) { alert("Lee y acepta el tratamiento de datos para continuar."); return; }
+    if (password.length < 15) { alert("La contraseña debe tener al menos 15 caracteres."); return; }
 
     if (password !== confirmar) {
         alert("Las contraseñas no coinciden.");
@@ -151,7 +164,7 @@ async function registrarCliente() {
                 correo,
                 telefono,
                 cabello,
-                password
+                password, acepta_privacidad
             })
         });
 
@@ -191,9 +204,10 @@ async function ingresarCliente() {
             body: JSON.stringify({ correo, password })
         });
 
-        if (!resultado.token) throw new Error("El backend aún no tiene la nueva autenticación.");
-        sessionStorage.setItem(TOKEN_KEY, resultado.token);
-        guardarSesion(resultado.usuario);
+        // Confirmar que el navegador recibió la cookie antes de navegar.
+        await sesionLista;
+        const perfil = await solicitar("/perfil");
+        guardarSesion(perfil.usuario);
 
         alert("¡Bienvenido/a a Glow Curl!");
 
@@ -378,6 +392,7 @@ async function cargarProductos() {
             imagen.alt = producto.nombre;
 
             imagen.onerror = () => {
+                imagen.onerror = null;
                 imagen.src = "../../img/crema.png";
             };
 
@@ -471,15 +486,14 @@ function claveCarritoActual() {
     const usuario = getUsuario();
 
     return usuario
-        ? "carrito_" + correoUsuario(usuario)
+        ? "carrito_usuario_" + usuario.id_usuario
         : "carrito_visitante";
 }
 
 function obtenerCarritoActual() {
     try {
-        return JSON.parse(
-            localStorage.getItem(claveCarritoActual())
-        ) || [];
+        const value = JSON.parse(localStorage.getItem(claveCarritoActual()));
+        return Array.isArray(value) ? value.filter(item => item && typeof item === "object") : [];
     } catch {
         return [];
     }
@@ -997,6 +1011,8 @@ async function cargarInicio() {
 // ==========================================
 
 document.addEventListener("DOMContentLoaded", async () => {
+    await sesionLista;
+    if (typeof actualizarMenuNavegacion === "function") actualizarMenuNavegacion();
     if (!protegerPaginaPrivada()) return;
 
     if (document.getElementById("formPerfil")) {
@@ -1015,9 +1031,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         await mostrarCitas();
     }
 
-    if (document.getElementById("listaHistorial")) {
-        await mostrarHistorial();
-    }
+    // El historial se carga en historialCliente.js.
 
     if (document.getElementById("listaCarrito")) {
         mostrarCarrito();
@@ -1031,8 +1045,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         await cargarProductos();
     }
 
-    if (document.getElementById("contenedorServicios")) {
-        await cargarServicios();
-    }
+    // Los servicios se inicializan en serviciosCliente.js para no duplicar las reservas.
 });
 
